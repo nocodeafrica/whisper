@@ -80,7 +80,8 @@ FlowVoice/
 ├── App/
 │   ├── FlowVoiceApp.swift      # @main entry point
 │   ├── AppDelegate.swift       # Orchestrates everything
-│   └── AppState.swift          # Central observable state
+│   ├── AppState.swift          # Central observable state
+│   └── AppCategory.swift       # App category enum for context-aware formatting
 ├── Audio/
 │   └── AudioEngine.swift       # AVAudioEngine mic capture (16kHz mono)
 ├── Transcription/

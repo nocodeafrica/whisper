@@ -1,63 +1,87 @@
 import Cocoa
 
 final class TextInserter {
+
+    // Saved clipboard state for restore
+    private struct SavedPasteboardItem {
+        let typesAndData: [(NSPasteboard.PasteboardType, Data)]
+    }
+
     /// Insert text into the currently focused application by using the clipboard and simulating Cmd+V.
     /// Saves and restores the previous clipboard contents.
+    /// Call from the main thread.
     func insertText(_ text: String) {
         guard !text.isEmpty else { return }
 
         let pasteboard = NSPasteboard.general
 
-        // Save current clipboard contents
-        let savedChangeCount = pasteboard.changeCount
-        let savedItems = pasteboard.pasteboardItems?.compactMap { item -> (NSPasteboard.PasteboardType, Data)? in
-            guard let types = item.types as? [NSPasteboard.PasteboardType] ?? nil else { return nil }
-            for type in types {
-                if let data = item.data(forType: type) {
+        // Save all current clipboard contents (all types per item)
+        let savedItems: [SavedPasteboardItem] = (pasteboard.pasteboardItems ?? []).map { item in
+            SavedPasteboardItem(
+                typesAndData: item.types.compactMap { type in
+                    guard let data = item.data(forType: type) else { return nil }
                     return (type, data)
                 }
-            }
-            return nil
+            )
         }
 
-        // Set our text
+        // Set our text on the clipboard
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
 
-        // Small delay to ensure pasteboard is ready
-        usleep(50_000) // 50ms
+        // Schedule the paste on the next run loop iteration.
+        // This avoids blocking the main thread while giving the pasteboard a moment.
+        DispatchQueue.main.async { [self] in
+            simulatePaste()
 
-        // Simulate Cmd+V
-        simulatePaste()
-
-        // Restore clipboard after a short delay
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            // Only restore if nothing else has changed the clipboard
-            if pasteboard.changeCount == savedChangeCount + 1 {
+            // Restore clipboard after the paste has time to complete
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 pasteboard.clearContents()
-                if let items = savedItems {
-                    for (type, data) in items {
-                        pasteboard.setData(data, forType: type)
+                for savedItem in savedItems {
+                    let newItem = NSPasteboardItem()
+                    for (type, data) in savedItem.typesAndData {
+                        newItem.setData(data, forType: type)
                     }
+                    pasteboard.writeObjects([newItem])
                 }
             }
         }
     }
 
-    /// Get the currently selected text in the frontmost app (via Cmd+C)
-    func getSelectedText() -> String? {
+    /// Get the currently selected text in the frontmost app (via Cmd+C).
+    /// This performs a synchronous wait on a background queue — call from MainActor via a Task.
+    func getSelectedText(completion: @escaping (String?) -> Void) {
         let pasteboard = NSPasteboard.general
         let savedChangeCount = pasteboard.changeCount
 
         // Simulate Cmd+C
         simulateCopy()
 
-        // Wait a moment for the copy to complete
-        usleep(100_000) // 100ms
+        // Wait briefly for the copy to propagate, then check on main thread
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            if pasteboard.changeCount > savedChangeCount {
+                completion(pasteboard.string(forType: .string))
+            } else {
+                completion(nil)
+            }
+        }
+    }
 
-        // Check if clipboard changed
-        if pasteboard.changeCount > savedChangeCount {
-            return pasteboard.string(forType: .string)
+    /// Synchronous version for backward compatibility — uses a brief RunLoop spin instead of usleep.
+    func getSelectedTextSync() -> String? {
+        let pasteboard = NSPasteboard.general
+        let savedChangeCount = pasteboard.changeCount
+
+        simulateCopy()
+
+        // Spin the run loop briefly to allow the copy event to propagate
+        // This is friendlier than usleep because it processes events
+        let deadline = Date().addingTimeInterval(0.15)
+        while Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            if pasteboard.changeCount > savedChangeCount {
+                return pasteboard.string(forType: .string)
+            }
         }
 
         return nil
@@ -66,7 +90,7 @@ final class TextInserter {
     private func simulatePaste() {
         let source = CGEventSource(stateID: .hidSystemState)
 
-        // V key = keycode 9
+        // V key = virtual keycode 0x09 (9)
         let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: true)
         let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x09, keyDown: false)
 
@@ -80,7 +104,7 @@ final class TextInserter {
     private func simulateCopy() {
         let source = CGEventSource(stateID: .hidSystemState)
 
-        // C key = keycode 8
+        // C key = virtual keycode 0x08 (8)
         let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 0x08, keyDown: true)
         let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 0x08, keyDown: false)
 

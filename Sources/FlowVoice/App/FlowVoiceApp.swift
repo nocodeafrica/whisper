@@ -5,16 +5,12 @@ struct FlowVoiceApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     var body: some Scene {
-        // Menu bar app — no main window.
-        // The Settings scene provides a standard settings window entry point.
+        // Menu bar only app — no main window.
+        // Settings are opened via the menu bar dropdown → AppDelegate.openSettings()
+        // We use a minimal Settings scene to satisfy SwiftUI's requirement for at least one scene.
         Settings {
-            SettingsView(
-                modelManager: appDelegate.modelManager,
-                onModelChange: { [weak appDelegate] model in
-                    appDelegate?.changeModel(to: model)
-                },
-                personalDictionary: appDelegate.personalDictionary
-            )
+            EmptyView()
+                .frame(width: 0, height: 0)
         }
     }
 }

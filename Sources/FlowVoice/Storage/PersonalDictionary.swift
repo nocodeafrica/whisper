@@ -1,5 +1,6 @@
 import Foundation
 
+@MainActor
 @Observable
 final class PersonalDictionary {
     private(set) var entries: [String: String] = [:]

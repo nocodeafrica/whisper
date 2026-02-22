@@ -1,6 +1,7 @@
 import WhisperKit
 import Foundation
 
+@MainActor
 @Observable
 final class ModelManager {
     var downloadedModels: Set<String> = []

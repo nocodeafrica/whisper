@@ -1,8 +1,7 @@
 import Cocoa
-import Carbon
 
 final class HotkeyManager {
-    // Callbacks
+    // Callbacks (called on the main thread)
     var onRecordingStart: (() -> Void)?
     var onRecordingStop: (() -> Void)?
     var onCommandModeStart: (() -> Void)?
@@ -17,8 +16,11 @@ final class HotkeyManager {
 
     private var activationMode: ActivationMode = .pushToTalk
 
-    // Store a reference so the C callback can reach back to us
-    private static var shared: HotkeyManager?
+    // Static reference so the C function pointer callback can reach this instance
+    fileprivate static var shared: HotkeyManager?
+
+    // Fn/Globe key virtual keycode
+    private static let fnKeyCode: Int64 = 63 // 0x3F
 
     func setActivationMode(_ mode: ActivationMode) {
         self.activationMode = mode
@@ -40,9 +42,12 @@ final class HotkeyManager {
             userInfo: nil
         ) else {
             print("""
-            Failed to create event tap.
+            [FlowVoice] Failed to create event tap.
             Please grant Accessibility permission:
-            System Settings > Privacy & Security > Accessibility > FlowVoice
+              System Settings > Privacy & Security > Accessibility > FlowVoice
+
+            Also ensure Globe (Fn) key is set to "Do Nothing":
+              System Settings > Keyboard > "Press Globe key to" > Do Nothing
             """)
             return
         }
@@ -51,7 +56,7 @@ final class HotkeyManager {
 
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         runLoopSource = source
-        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
     }
 
@@ -60,7 +65,7 @@ final class HotkeyManager {
             CGEvent.tapEnable(tap: tap, enable: false)
         }
         if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, .commonModes)
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
         }
         eventTap = nil
         runLoopSource = nil
@@ -72,15 +77,20 @@ final class HotkeyManager {
 
         // Handle Fn (Globe) key via flagsChanged
         if type == .flagsChanged {
-            let flags = event.flags
-            let fnDown = flags.contains(.maskSecondaryFn)
+            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+
+            // Only react to the Fn/Globe key itself (keycode 63),
+            // not other modifiers that happen to have the secondaryFn flag
+            guard keyCode == Self.fnKeyCode else { return false }
+
+            let fnDown = event.flags.contains(.maskSecondaryFn)
 
             if fnDown && !isFnPressed {
                 // Fn key pressed down
                 isFnPressed = true
                 fnPressedTime = Date()
 
-                if activationMode == .pushToTalk {
+                if activationMode == .pushToTalk && !isCommandMode {
                     startRecording()
                 }
             } else if !fnDown && isFnPressed {
@@ -88,14 +98,13 @@ final class HotkeyManager {
                 isFnPressed = false
 
                 if activationMode == .pushToTalk {
-                    if isRecording {
-                        stopRecording()
-                    }
                     if isCommandMode {
                         stopCommandMode()
+                    } else if isRecording {
+                        stopRecording()
                     }
                 } else if activationMode == .toggle {
-                    // Toggle mode: quick press toggles recording
+                    // Toggle mode: quick tap (<400ms) toggles recording
                     if let pressTime = fnPressedTime,
                        Date().timeIntervalSince(pressTime) < 0.4 {
                         if isRecording {
@@ -115,12 +124,16 @@ final class HotkeyManager {
         if type == .keyDown && isFnPressed {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
 
-            // 'C' key = keycode 8
+            // 'C' key = virtual keycode 8
             if keyCode == 8 {
+                if isRecording {
+                    // Switch from dictation to command mode
+                    stopRecording()
+                }
                 if !isCommandMode {
                     startCommandMode()
                 }
-                return true // Consume the event
+                return true // Consume the event so 'c' doesn't type
             }
         }
 
@@ -144,10 +157,6 @@ final class HotkeyManager {
     }
 
     private func startCommandMode() {
-        // Stop normal recording if active
-        if isRecording {
-            stopRecording()
-        }
         isCommandMode = true
         DispatchQueue.main.async { [weak self] in
             self?.onCommandModeStart?()
@@ -163,18 +172,19 @@ final class HotkeyManager {
     }
 }
 
+// Free function required for CGEvent tap callback (can't use a closure)
 private func hotkeyCallback(
     proxy: CGEventTapProxy,
     type: CGEventType,
     event: CGEvent,
     userInfo: UnsafeMutableRawPointer?
 ) -> Unmanaged<CGEvent>? {
-    // If the tap is disabled, re-enable it
+    // Re-enable the tap if macOS disabled it due to timeout
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
         if let tap = HotkeyManager.shared?.eventTap {
             CGEvent.tapEnable(tap: tap, enable: true)
         }
-        return Unmanaged.passRetained(event)
+        return Unmanaged.passUnretained(event)
     }
 
     if let manager = HotkeyManager.shared {
@@ -184,5 +194,5 @@ private func hotkeyCallback(
         }
     }
 
-    return Unmanaged.passRetained(event)
+    return Unmanaged.passUnretained(event)
 }

@@ -1,5 +1,4 @@
 import SwiftUI
-import Combine
 
 enum RecordingState: Equatable {
     case idle
@@ -48,6 +47,7 @@ enum WhisperModel: String, CaseIterable, Identifiable {
     }
 }
 
+@MainActor
 @Observable
 final class AppState {
     var recordingState: RecordingState = .idle

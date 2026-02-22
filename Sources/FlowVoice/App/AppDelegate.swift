@@ -2,6 +2,7 @@ import Cocoa
 import SwiftUI
 import AVFoundation
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // Core state
     let appState = AppState()
@@ -14,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let textInserter = TextInserter()
     private let contextDetector = ContextDetector()
     private let hotkeyManager = HotkeyManager()
-    private var textEnhancer: TextEnhancer?
+    private lazy var textEnhancer: TextEnhancer = TextEnhancer(client: claudeClient)
     private let claudeClient = ClaudeAPIClient()
 
     // UI
@@ -25,14 +26,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // State for command mode
     private var selectedTextBeforeCommand: String?
+    private var streamingTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupClaudeClient()
         setupMenuBar()
         setupHotkeys()
-        setupAudioLevelCallback()
 
-        // Load the saved model
+        // Load the saved model & sync activation mode from settings
+        appState.activationMode = SettingsManager.shared.activationMode
+
         Task {
             await loadSelectedModel()
         }
@@ -40,13 +43,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         hotkeyManager.stop()
+        streamingTask?.cancel()
     }
 
     // MARK: - Setup
 
     private func setupClaudeClient() {
         claudeClient.apiKey = SettingsManager.shared.claudeAPIKey
-        textEnhancer = TextEnhancer(client: claudeClient)
     }
 
     private func setupMenuBar() {
@@ -61,7 +64,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.contentSize = NSSize(width: 260, height: 350)
-        popover.contentViewController = NSHostingController(
+        popover.contentViewController = makeMenuBarHostingController()
+        self.popover = popover
+    }
+
+    private func makeMenuBarHostingController() -> NSHostingController<MenuBarView> {
+        NSHostingController(
             rootView: MenuBarView(
                 appState: appState,
                 modelManager: modelManager,
@@ -74,11 +82,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             )
         )
-        self.popover = popover
     }
 
     private func setupHotkeys() {
-        hotkeyManager.setActivationMode(appState.activationMode)
+        hotkeyManager.setActivationMode(SettingsManager.shared.activationMode)
 
         hotkeyManager.onRecordingStart = { [weak self] in
             self?.startDictation()
@@ -97,12 +104,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         hotkeyManager.start()
-    }
-
-    private func setupAudioLevelCallback() {
-        audioEngine.onAudioLevel = { [weak self] _ in
-            // Could update a visual level meter in the floating panel
-        }
     }
 
     // MARK: - Model Loading
@@ -164,6 +165,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func stopDictation() {
         guard appState.recordingState == .recording else { return }
 
+        streamingTask?.cancel()
+        streamingTask = nil
+
         let audioSamples = audioEngine.stopRecording()
 
         guard !audioSamples.isEmpty else {
@@ -203,6 +207,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             // Step 2: Enhance (if enabled and API key is set)
             let finalText: String
+
+            // Refresh API key in case user changed it in settings
+            claudeClient.apiKey = SettingsManager.shared.claudeAPIKey
+
             if SettingsManager.shared.enhancementEnabled && !SettingsManager.shared.claudeAPIKey.isEmpty {
                 appState.recordingState = .enhancing
                 appState.statusMessage = "Enhancing..."
@@ -216,13 +224,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 )
 
                 do {
-                    finalText = try await textEnhancer!.enhance(
+                    finalText = try await textEnhancer.enhance(
                         rawTranscript: correctedTranscript,
                         context: context
                     )
                 } catch {
                     // Fall back to raw transcript on enhancement failure
-                    print("Enhancement failed: \(error)")
+                    print("Enhancement failed, using raw transcript: \(error)")
                     finalText = correctedTranscript
                 }
             } else {
@@ -259,14 +267,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        // Grab currently selected text
-        selectedTextBeforeCommand = textInserter.getSelectedText()
+        // Grab currently selected text via Cmd+C simulation
+        selectedTextBeforeCommand = textInserter.getSelectedTextSync()
 
-        guard selectedTextBeforeCommand != nil && !selectedTextBeforeCommand!.isEmpty else {
+        guard let selected = selectedTextBeforeCommand, !selected.isEmpty else {
             appState.statusMessage = "Select text first, then use Command Mode"
             Task {
                 try? await Task.sleep(for: .seconds(2))
-                appState.statusMessage = "Ready"
+                if appState.recordingState == .idle {
+                    appState.statusMessage = "Ready"
+                }
             }
             return
         }
@@ -307,6 +317,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState.recordingState = .transcribing
         appState.statusMessage = "Transcribing command..."
 
+        // Refresh API key
+        claudeClient.apiKey = SettingsManager.shared.claudeAPIKey
+
         do {
             let command = try await transcriptionEngine.transcribe(audioSamples: audioSamples)
 
@@ -330,7 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 personalDictionary: personalDictionary.entries
             )
 
-            let result = try await textEnhancer!.executeCommand(
+            let result = try await textEnhancer.executeCommand(
                 command: command,
                 selectedText: selectedText,
                 context: context
@@ -356,24 +369,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Streaming Preview
 
-    private var streamingTask: Task<Void, Never>?
-
     private func startStreamingPreview() {
         streamingTask?.cancel()
-        streamingTask = Task { [weak self] in
+        // Use nonisolated wrapper to avoid inheriting @MainActor from AppDelegate.
+        // Transcription is CPU-intensive and must NOT run on the main thread.
+        let engine = self.transcriptionEngine
+        let audio = self.audioEngine
+        let state = self.appState
+        streamingTask = Task.detached { [weak state] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled else { break }
-                guard let self, self.appState.recordingState == .recording else { break }
 
-                let samples = self.audioEngine.getCurrentSamples()
+                let isRecording = await state?.recordingState == .recording
+                guard isRecording else { break }
+
+                let samples = audio.getCurrentSamples()
                 guard samples.count > 8000 else { continue } // At least 0.5s of audio
 
-                if let preview = try? await self.transcriptionEngine.transcribe(audioSamples: samples) {
-                    if !Task.isCancelled && self.appState.recordingState == .recording {
-                        await MainActor.run {
-                            self.appState.currentTranscript = preview
-                        }
+                if let preview = try? await engine.transcribe(audioSamples: samples) {
+                    guard !Task.isCancelled else { break }
+                    await MainActor.run {
+                        state?.currentTranscript = preview
                     }
                 }
             }
@@ -388,26 +405,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let popover, popover.isShown {
             popover.performClose(nil)
         } else {
-            // Refresh the popover content
-            popover?.contentViewController = NSHostingController(
-                rootView: MenuBarView(
-                    appState: appState,
-                    modelManager: modelManager,
-                    onOpenSettings: { [weak self] in
-                        self?.popover?.performClose(nil)
-                        self?.openSettings()
-                    },
-                    onQuit: {
-                        NSApplication.shared.terminate(nil)
-                    }
-                )
-            )
+            popover?.contentViewController = makeMenuBarHostingController()
             popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         }
     }
 
     func openSettings() {
-        if let window = settingsWindow {
+        if let window = settingsWindow, window.isVisible {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return

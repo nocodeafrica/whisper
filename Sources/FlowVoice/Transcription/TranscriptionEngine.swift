@@ -55,7 +55,7 @@ final class TranscriptionEngine {
         )
 
         let text = results
-            .compactMap { $0.text }
+            .map(\.text)
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 

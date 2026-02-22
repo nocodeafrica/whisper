@@ -3,6 +3,7 @@ import Cocoa
 
 // MARK: - Floating Panel Window
 
+@MainActor
 final class FloatingPanelController {
     private var panel: NSPanel?
     private var hostingView: NSHostingView<FloatingPanelView>?
@@ -160,32 +161,22 @@ struct FloatingPanelView: View {
 // MARK: - Audio Waveform View
 
 struct AudioWaveformView: View {
-    @State private var animating = false
+    @State private var barHeights: [CGFloat] = Array(repeating: 4, count: 20)
 
     private let barCount = 20
+    private let timer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(0..<barCount, id: \.self) { index in
                 RoundedRectangle(cornerRadius: 1)
                     .fill(Color.red.opacity(0.6))
-                    .frame(width: 3, height: barHeight(for: index))
-                    .animation(
-                        .easeInOut(duration: 0.3 + Double.random(in: 0...0.3))
-                            .repeatForever(autoreverses: true)
-                            .delay(Double(index) * 0.05),
-                        value: animating
-                    )
+                    .frame(width: 3, height: barHeights[index])
             }
         }
-        .onAppear { animating = true }
-        .onDisappear { animating = false }
-    }
-
-    private func barHeight(for index: Int) -> CGFloat {
-        if animating {
-            return CGFloat.random(in: 4...24)
+        .animation(.easeInOut(duration: 0.15), value: barHeights)
+        .onReceive(timer) { _ in
+            barHeights = (0..<barCount).map { _ in CGFloat.random(in: 4...24) }
         }
-        return 4
     }
 }
