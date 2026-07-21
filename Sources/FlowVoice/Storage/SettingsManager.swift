@@ -15,8 +15,8 @@ final class SettingsManager {
         static let floatingPanelX = "floatingPanelX"
         static let floatingPanelY = "floatingPanelY"
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
-        static let pushToTalkKeyCode = "pushToTalkKeyCode"
-        static let pushToTalkModifiers = "pushToTalkModifiers"
+        static let hotkeyOption = "hotkeyOption"
+        static let toggleHotkeyOption = "toggleHotkeyOption"
     }
 
     var claudeAPIKey: String {
@@ -33,17 +33,6 @@ final class SettingsManager {
             return model
         }
         set { defaults.set(newValue.rawValue, forKey: Keys.selectedModel) }
-    }
-
-    var activationMode: ActivationMode {
-        get {
-            guard let raw = defaults.string(forKey: Keys.activationMode),
-                  let mode = ActivationMode(rawValue: raw) else {
-                return .pushToTalk
-            }
-            return mode
-        }
-        set { defaults.set(newValue.rawValue, forKey: Keys.activationMode) }
     }
 
     var enhancementEnabled: Bool {
@@ -77,5 +66,45 @@ final class SettingsManager {
     var hasCompletedOnboarding: Bool {
         get { defaults.bool(forKey: Keys.hasCompletedOnboarding) }
         set { defaults.set(newValue, forKey: Keys.hasCompletedOnboarding) }
+    }
+
+    var customHotkey: CustomHotkey {
+        get {
+            if let data = defaults.data(forKey: Keys.hotkeyOption),
+               let hotkey = try? JSONDecoder().decode(CustomHotkey.self, from: data) {
+                return hotkey
+            }
+            // Migrate from old string-based setting
+            if let raw = defaults.string(forKey: Keys.hotkeyOption) {
+                switch raw {
+                case "fnGlobe": return .fnGlobe
+                case "rightOption": return .rightOption
+                case "leftControl": return .leftControl
+                case "rightCommand": return .rightCommand
+                default: break
+                }
+            }
+            return .default
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: Keys.hotkeyOption)
+            }
+        }
+    }
+
+    var toggleHotkey: CustomHotkey {
+        get {
+            if let data = defaults.data(forKey: Keys.toggleHotkeyOption),
+               let hotkey = try? JSONDecoder().decode(CustomHotkey.self, from: data) {
+                return hotkey
+            }
+            return .leftControl
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: Keys.toggleHotkeyOption)
+            }
+        }
     }
 }

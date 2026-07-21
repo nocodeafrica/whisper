@@ -13,7 +13,29 @@ final class AudioEngine {
         audioEngine?.isRunning ?? false
     }
 
+    /// Request microphone permission explicitly. Returns true if granted.
+    @MainActor
+    static func requestMicrophonePermission() async -> Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        switch status {
+        case .authorized:
+            return true
+        case .notDetermined:
+            return await AVCaptureDevice.requestAccess(for: .audio)
+        case .denied, .restricted:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
     func startRecording() throws {
+        // Check mic permission synchronously — caller should have requested beforehand
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        guard status == .authorized else {
+            throw AudioEngineError.microphoneAccessDenied
+        }
+
         audioSamples = []
 
         let engine = AVAudioEngine()
@@ -106,7 +128,14 @@ final class AudioEngine {
         var rms: Float = 0
         vDSP_measqv(channelData, 1, &rms, vDSP_Length(frameLength))
         rms = sqrtf(rms)
-        let level = max(0, min(1, rms * 5))
+        
+        // Use logarithmic scaling for much better sensitivity at low volumes
+        // This makes quiet speech very visible while loud speech still peaks
+        let minDb: Float = -50.0
+        let dbValue = rms > 0 ? 20 * log10f(rms) : minDb
+        let normalized = max(0, min(1, (dbValue - minDb) / (-minDb)))
+        // Apply a power curve to make it even more responsive at low levels
+        let level = powf(normalized, 0.6)
 
         DispatchQueue.main.async { [weak self] in
             self?.onAudioLevel?(level)

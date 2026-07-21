@@ -9,40 +9,34 @@ final class ModelManager {
     var downloadProgress: Double = 0.0
     var currentDownloadModel: WhisperModel?
 
-    private let fileManager = FileManager.default
-
-    var modelDirectory: URL {
-        let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("FlowVoice/Models", isDirectory: true)
-        try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
+    private static let downloadedModelsKey = "FlowVoice_DownloadedModels"
 
     init() {
-        refreshDownloadedModels()
+        loadDownloadedModels()
     }
 
-    func refreshDownloadedModels() {
-        guard let contents = try? fileManager.contentsOfDirectory(
-            at: modelDirectory,
-            includingPropertiesForKeys: nil
-        ) else {
-            downloadedModels = []
-            return
-        }
+    // MARK: - Persistence
 
-        downloadedModels = Set(
-            contents
-                .filter { $0.hasDirectoryPath }
-                .map { $0.lastPathComponent }
-        )
+    private func loadDownloadedModels() {
+        if let saved = UserDefaults.standard.stringArray(forKey: Self.downloadedModelsKey) {
+            downloadedModels = Set(saved)
+        }
+    }
+
+    private func saveDownloadedModels() {
+        UserDefaults.standard.set(Array(downloadedModels), forKey: Self.downloadedModelsKey)
     }
 
     func isModelDownloaded(_ model: WhisperModel) -> Bool {
-        // WhisperKit manages its own model downloads, so we check via its API
-        // For simplicity, we track models we've successfully loaded before
         downloadedModels.contains(model.rawValue)
     }
+
+    func markModelDownloaded(_ model: WhisperModel) {
+        downloadedModels.insert(model.rawValue)
+        saveDownloadedModels()
+    }
+
+    // MARK: - Download
 
     func downloadModel(_ model: WhisperModel) async throws {
         isDownloading = true
@@ -54,22 +48,27 @@ final class ModelManager {
             currentDownloadModel = nil
         }
 
+        NSLog("[FlowVoice] ModelManager: Starting download of \(model.rawValue)...")
+
         // WhisperKit handles model downloading internally when you initialize it
-        // We create a temporary instance to trigger the download
-        let config = WhisperKitConfig(
-            model: model.rawValue,
-            verbose: false,
-            prewarm: false
-        )
-        _ = try await WhisperKit(config)
+        // We create a temporary instance to trigger the download, running off main actor
+        try await Task.detached {
+            let config = WhisperKitConfig(
+                model: model.rawValue,
+                verbose: true,
+                prewarm: true
+            )
+            _ = try await WhisperKit(config)
+        }.value
 
         downloadProgress = 1.0
-        downloadedModels.insert(model.rawValue)
+        markModelDownloaded(model)
+        NSLog("[FlowVoice] ModelManager: Download completed for \(model.rawValue)")
     }
 
     func deleteModel(_ model: WhisperModel) {
-        let modelPath = modelDirectory.appendingPathComponent(model.rawValue)
-        try? fileManager.removeItem(at: modelPath)
         downloadedModels.remove(model.rawValue)
+        saveDownloadedModels()
+        NSLog("[FlowVoice] ModelManager: Removed \(model.rawValue) from downloaded list")
     }
 }

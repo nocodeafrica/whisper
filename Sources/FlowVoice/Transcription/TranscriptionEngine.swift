@@ -14,18 +14,22 @@ final class TranscriptionEngine {
 
         // Skip if already loaded
         if currentModelName == modelName && whisperKit != nil {
+            NSLog("[FlowVoice] Model \(modelName) already loaded, skipping")
             return
         }
 
         whisperKit = nil
         currentModelName = nil
 
+        NSLog("[FlowVoice] Starting WhisperKit init for model: \(modelName)...")
         let config = WhisperKitConfig(
             model: modelName,
-            verbose: false,
+            verbose: true,
             prewarm: true
         )
+        NSLog("[FlowVoice] WhisperKit config created, calling WhisperKit(config)...")
         whisperKit = try await WhisperKit(config)
+        NSLog("[FlowVoice] WhisperKit init completed for model: \(modelName)")
         currentModelName = modelName
     }
 
@@ -60,6 +64,20 @@ final class TranscriptionEngine {
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
         return text
+    }
+
+    /// Download a model without keeping it active (for pre-downloading)
+    func downloadOnly(_ model: WhisperModel) async throws {
+        let modelName = model.rawValue
+        NSLog("[FlowVoice] TranscriptionEngine: Download-only for \(modelName)...")
+        let config = WhisperKitConfig(
+            model: modelName,
+            verbose: true,
+            prewarm: false
+        )
+        // Initialize to trigger download, then discard
+        _ = try await WhisperKit(config)
+        NSLog("[FlowVoice] TranscriptionEngine: Download-only completed for \(modelName)")
     }
 
     func unloadModel() {

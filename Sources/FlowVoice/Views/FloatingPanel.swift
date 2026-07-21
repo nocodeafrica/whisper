@@ -8,21 +8,26 @@ final class FloatingPanelController {
     private var panel: NSPanel?
     private var hostingView: NSHostingView<FloatingPanelView>?
 
-    func show(appState: AppState) {
+    func show(appState: AppState, onCancel: @escaping () -> Void, onStop: @escaping () -> Void) {
         if panel != nil {
             panel?.orderFront(nil)
             return
         }
 
-        let position = SettingsManager.shared.floatingPanelPosition
-
-        let panelView = FloatingPanelView(appState: appState)
+        let panelView = FloatingPanelView(appState: appState, onCancel: onCancel, onStop: onStop)
         let hosting = NSHostingView(rootView: panelView)
-        hosting.frame = NSRect(x: 0, y: 0, width: 320, height: 80)
+        let width: CGFloat = 160
+        let height: CGFloat = 44
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
+
+        // Position at bottom-center of the main screen
+        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let x = screenFrame.midX - width / 2
+        let y = screenFrame.minY + 40
 
         let panel = NSPanel(
-            contentRect: NSRect(x: position.x, y: position.y, width: 320, height: 80),
-            styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
+            contentRect: NSRect(x: x, y: y, width: width, height: height),
+            styleMask: [.nonactivatingPanel, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -34,7 +39,8 @@ final class FloatingPanelController {
         panel.isMovableByWindowBackground = true
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.hasShadow = true
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = false // Important so buttons are clickable!
         panel.contentView = hosting
 
         panel.orderFront(nil)
@@ -44,139 +50,179 @@ final class FloatingPanelController {
     }
 
     func hide() {
-        if let panel {
-            SettingsManager.shared.floatingPanelPosition = panel.frame.origin
-        }
         panel?.orderOut(nil)
         panel = nil
         hostingView = nil
     }
 
     func updateSize(height: CGFloat) {
-        guard let panel else { return }
-        var frame = panel.frame
-        frame.size.height = max(80, height)
-        panel.setFrame(frame, display: true, animate: true)
+        // No-op for fixed size
     }
 }
 
-// MARK: - Floating Panel SwiftUI View
+// MARK: - Floating Panel View
 
 struct FloatingPanelView: View {
-    let appState: AppState
+    @Bindable var appState: AppState
+    var onCancel: () -> Void
+    var onStop: () -> Void
+
+    /// Dynamic accent color based on state
+    private var accentColor: Color {
+        switch appState.recordingState {
+        case .recording:
+            return Color(red: 0.2, green: 0.85, blue: 0.4) // Green
+        case .transcribing, .enhancing:
+            return Color(red: 0.6, green: 0.4, blue: 0.9) // Purple
+        case .inserting:
+            return Color(red: 0.2, green: 0.85, blue: 0.4) // Green (success)
+        case .error:
+            return Color.red
+        case .idle:
+            return Color.gray
+        }
+    }
 
     var body: some View {
-        VStack(spacing: 8) {
-            // Status indicator
-            HStack(spacing: 10) {
-                recordingIndicator
-                statusText
-                Spacer()
-                modeIndicator
+        HStack(spacing: 8) {
+            // Cancel Button
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(.white.opacity(0.8))
+                    .frame(width: 28, height: 28)
+                    .background(Color.white.opacity(0.15))
+                    .clipShape(Circle())
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-
-            // Waveform or transcript preview
-            if appState.isRecording {
-                AudioWaveformView()
-                    .frame(height: 24)
-                    .padding(.horizontal, 16)
-            }
-
-            // Transcript preview
-            if !appState.currentTranscript.isEmpty {
-                Text(appState.currentTranscript)
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-            }
-
+            .buttonStyle(.plain)
+            .opacity(appState.recordingState == .recording ? 1.0 : 0.0)
+            
             Spacer(minLength: 0)
+            
+            // Center Content
+            centerContent
+                .frame(maxWidth: .infinity, alignment: .center)
+            
+            Spacer(minLength: 0)
+            
+            // Stop/Finish Button
+            Button(action: onStop) {
+                Image(systemName: "square.fill")
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.8))
+                    .frame(width: 28, height: 28)
+                    .background(Color.white.opacity(0.15))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .opacity(appState.recordingState == .recording ? 1.0 : 0.0)
         }
-        .padding(.bottom, 8)
-        .frame(width: 320, minHeight: 80)
+        .padding(.horizontal, 8)
+        .frame(width: 160, height: 44)
         .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(.ultraThinMaterial)
+            Capsule()
+                .fill(Color.black.opacity(0.85))
+                .shadow(color: accentColor.opacity(0.3), radius: 8, x: 0, y: 4)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-    }
-
-    @ViewBuilder
-    private var recordingIndicator: some View {
-        Circle()
-            .fill(indicatorColor)
-            .frame(width: 10, height: 10)
-            .shadow(color: indicatorColor.opacity(0.6), radius: appState.isRecording ? 4 : 0)
-            .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: appState.isRecording)
-    }
-
-    @ViewBuilder
-    private var statusText: some View {
-        Text(statusString)
-            .font(.system(size: 13, weight: .medium, design: .rounded))
-            .foregroundStyle(.primary)
-    }
-
-    @ViewBuilder
-    private var modeIndicator: some View {
-        if appState.dictationMode == .command {
-            Text("CMD")
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color.purple.opacity(0.2))
+        // Outer border
+        .overlay(
+            Capsule()
+                .stroke(
+                    accentColor.opacity(appState.isRecording ? 0.6 + Double(appState.audioLevel) * 0.4 : 0.3),
+                    lineWidth: appState.isRecording ? 1.5 + CGFloat(appState.audioLevel) * 1.5 : 1
                 )
-                .foregroundStyle(.purple)
-        }
+        )
+        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: appState.recordingState)
     }
 
-    private var indicatorColor: Color {
+    @ViewBuilder
+    private var centerContent: some View {
         switch appState.recordingState {
-        case .idle: return .gray
-        case .recording: return .red
-        case .transcribing: return .orange
-        case .enhancing: return .blue
-        case .inserting: return .green
-        }
-    }
-
-    private var statusString: String {
-        switch appState.recordingState {
-        case .idle: return "Ready"
         case .recording:
-            return appState.dictationMode == .command ? "Listening (Command)..." : "Listening..."
-        case .transcribing: return "Transcribing..."
-        case .enhancing: return "Enhancing..."
-        case .inserting: return "Done"
+            // Linear Audio Visualizer
+            LinearAudioVisualizer(audioLevel: appState.audioLevel, color: accentColor)
+                .frame(height: 24)
+        case .transcribing, .enhancing:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(accentColor)
+                Text(appState.recordingState == .transcribing ? "Transcribing..." : "Enhancing...")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white.opacity(0.9))
+                    .lineLimit(1)
+            }
+        case .inserting:
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundColor(accentColor)
+                Text("Inserted")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white)
+            }
+        case .error:
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundColor(accentColor)
+                Text("Error")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(.white)
+            }
+        case .idle:
+            Text("Ready")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(.gray)
         }
     }
 }
 
-// MARK: - Audio Waveform View
+// MARK: - Linear Audio Visualizer
 
-struct AudioWaveformView: View {
-    @State private var barHeights: [CGFloat] = Array(repeating: 4, count: 20)
-
-    private let barCount = 20
-    private let timer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
-
+struct LinearAudioVisualizer: View {
+    var audioLevel: Float
+    var color: Color
+    
+    private let barCount = 7
+    private let spacing: CGFloat = 4
+    
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<barCount, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(Color.red.opacity(0.6))
-                    .frame(width: 3, height: barHeights[index])
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            let level = CGFloat(audioLevel)
+            
+            HStack(spacing: spacing) {
+                ForEach(0..<barCount, id: \.self) { i in
+                    // Organic wave motion
+                    let wave = sin(CGFloat(i) * 1.2 + CGFloat(time) * 8.0) * 0.5 + 0.5
+                    // Height responds to audio level combined with the wave
+                    let height = max(4, level * 20 * wave + level * 8)
+                    
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(color)
+                        .frame(width: 4, height: min(24, height))
+                }
             }
+            .frame(height: 24, alignment: .center)
+            .animation(.linear(duration: 0.1), value: level)
         }
-        .animation(.easeInOut(duration: 0.15), value: barHeights)
-        .onReceive(timer) { _ in
-            barHeights = (0..<barCount).map { _ in CGFloat.random(in: 4...24) }
-        }
+    }
+}
+
+// MARK: - NSVisualEffectView wrapper
+struct VisualEffectView: NSViewRepresentable {
+    let material: NSVisualEffectView.Material
+    let blendingMode: NSVisualEffectView.BlendingMode
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
     }
 }

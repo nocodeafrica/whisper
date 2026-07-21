@@ -3,16 +3,23 @@ import SwiftUI
 struct SettingsView: View {
     @State private var apiKey: String = SettingsManager.shared.claudeAPIKey
     @State private var selectedModel: WhisperModel = SettingsManager.shared.selectedModel
-    @State private var activationMode: ActivationMode = SettingsManager.shared.activationMode
     @State private var enhancementEnabled: Bool = SettingsManager.shared.enhancementEnabled
     @State private var contextAware: Bool = SettingsManager.shared.contextAwareFormatting
     @State private var language: String = SettingsManager.shared.language
+
+    @State private var hotkey: CustomHotkey = SettingsManager.shared.customHotkey
+    @State private var toggleHotkey: CustomHotkey = SettingsManager.shared.toggleHotkey
 
     @State private var showAPIKey = false
     @State private var selectedTab = 0
 
     var modelManager: ModelManager
     var onModelChange: ((WhisperModel) -> Void)?
+    var onHotkeyChange: ((CustomHotkey) -> Void)?
+    var onToggleHotkeyChange: ((CustomHotkey) -> Void)?
+    var onModelDownload: ((WhisperModel) -> Void)?
+    var onPauseHotkey: (() -> Void)?
+    var onResumeHotkey: (() -> Void)?
     var personalDictionary: PersonalDictionary
 
     // Dictionary editing
@@ -20,298 +27,545 @@ struct SettingsView: View {
     @State private var newCorrection: String = ""
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            generalTab
-                .tabItem { Label("General", systemImage: "gear") }
+        NavigationStack {
+            TabView(selection: $selectedTab) {
+                ScrollView {
+                    generalTab
+                        .padding(20)
+                }
+                .tabItem { Label("General", systemImage: "gearshape.fill") }
                 .tag(0)
 
-            transcriptionTab
+                ScrollView {
+                    transcriptionTab
+                        .padding(20)
+                }
                 .tabItem { Label("Transcription", systemImage: "waveform") }
                 .tag(1)
 
-            enhancementTab
+                ScrollView {
+                    enhancementTab
+                        .padding(20)
+                }
                 .tabItem { Label("Enhancement", systemImage: "sparkles") }
                 .tag(2)
 
-            dictionaryTab
-                .tabItem { Label("Dictionary", systemImage: "text.book.closed") }
+                ScrollView {
+                    dictionaryTab
+                        .padding(20)
+                }
+                .tabItem { Label("Dictionary", systemImage: "character.book.closed.fill") }
                 .tag(3)
+            }
+            .navigationTitle(tabTitle)
         }
-        .frame(width: 480, height: 400)
+        .frame(width: 520, height: 580)
         .onDisappear {
             saveSettings()
+        }
+    }
+
+    private var tabTitle: String {
+        switch selectedTab {
+        case 0: return "General Settings"
+        case 1: return "Transcription Engine"
+        case 2: return "AI Enhancement"
+        case 3: return "Personal Dictionary"
+        default: return "Settings"
         }
     }
 
     // MARK: - General Tab
 
     private var generalTab: some View {
-        Form {
-            Section("Activation") {
-                Picker("Mode", selection: $activationMode) {
-                    ForEach(ActivationMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
+        VStack(alignment: .leading, spacing: 24) {
+            settingsSection("Shortcuts") {
+                VStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Push to Talk")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                        Text("Hold to record, release to transcribe")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+
+                        ShortcutRecorderView(
+                            hotkey: $hotkey,
+                            onStartRecording: { onPauseHotkey?() },
+                            onStopRecording: { onResumeHotkey?() },
+                            onChange: { newHotkey in
+                                SettingsManager.shared.customHotkey = newHotkey
+                                onHotkeyChange?(newHotkey)
+                            }
+                        )
                     }
-                }
-                .onChange(of: activationMode) { _, newValue in
-                    SettingsManager.shared.activationMode = newValue
-                }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Hotkeys")
-                        .font(.headline)
+                    Divider().opacity(0.5)
 
-                    Group {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Toggle Recording")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                        Text("Tap to start, tap again to stop and transcribe")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+
+                        ShortcutRecorderView(
+                            hotkey: $toggleHotkey,
+                            onStartRecording: { onPauseHotkey?() },
+                            onStopRecording: { onResumeHotkey?() },
+                            onChange: { newHotkey in
+                                SettingsManager.shared.toggleHotkey = newHotkey
+                                onToggleHotkeyChange?(newHotkey)
+                            }
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Active Shortcuts")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.secondary)
+
                         HStack {
-                            Text("Dictation:")
-                                .foregroundStyle(.secondary)
+                            shortcutKey("Hold \(hotkey.shortLabel)")
                             Spacer()
-                            Text(activationMode == .pushToTalk ? "Hold Globe (Fn)" : "Press Globe (Fn)")
-                                .font(.system(.body, design: .monospaced))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(Color.gray.opacity(0.15))
-                                )
+                            Text("Push to Talk")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.secondary)
                         }
 
                         HStack {
-                            Text("Command Mode:")
-                                .foregroundStyle(.secondary)
+                            shortcutKey("Tap \(toggleHotkey.shortLabel)")
                             Spacer()
-                            Text("Globe (Fn) + C")
-                                .font(.system(.body, design: .monospaced))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(Color.gray.opacity(0.15))
-                                )
+                            Text("Toggle Recording")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        HStack {
+                            shortcutKey(hotkey.commandModeLabel)
+                            Spacer()
+                            Text("Command Mode")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .font(.system(size: 12))
+                    .padding(12)
+                    .background(Color.primary.opacity(0.03))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    if let note = hotkey.setupNote {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.caption)
+                            Text(note)
+                                .font(.system(size: 11))
+                        }
+                        .foregroundStyle(.orange)
+                        .padding(.top, 4)
+                    }
                 }
             }
 
-            Section("Permissions") {
-                Button("Open Accessibility Settings") {
-                    NSWorkspace.shared.open(
-                        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-                    )
-                }
-                Button("Open Microphone Settings") {
-                    NSWorkspace.shared.open(
-                        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
-                    )
+            settingsSection("System Permissions") {
+                HStack(spacing: 12) {
+                    permissionButton("Accessibility", icon: "hand.raised.fill") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                    }
+                    permissionButton("Microphone", icon: "mic.fill") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                    }
                 }
             }
 
-            Section("About") {
-                HStack {
-                    Text("FlowVoice")
-                        .font(.headline)
-                    Spacer()
-                    Text("v1.0.0")
-                        .foregroundStyle(.secondary)
-                }
-                Text("Local voice dictation powered by WhisperKit + Claude")
-                    .font(.caption)
+            VStack(alignment: .center, spacing: 4) {
+                Text("FlowVoice v1.0")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                Text("Local Intelligence • Premium Dictation")
+                    .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 8)
         }
-        .formStyle(.grouped)
-        .padding()
     }
 
     // MARK: - Transcription Tab
 
     private var transcriptionTab: some View {
-        Form {
-            Section("Whisper Model") {
-                ForEach(WhisperModel.allCases) { model in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(model.displayName)
-                                .font(.body)
-                            Text(model.description)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        if selectedModel == model {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.blue)
-                        }
-
-                        if modelManager.isDownloading && modelManager.currentDownloadModel == model {
-                            ProgressView()
-                                .controlSize(.small)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        selectedModel = model
-                        SettingsManager.shared.selectedModel = model
-                        onModelChange?(model)
+        VStack(alignment: .leading, spacing: 24) {
+            settingsSection("Whisper Intelligence") {
+                VStack(spacing: 8) {
+                    ForEach(WhisperModel.allCases) { model in
+                        modelCard(model)
                     }
                 }
             }
 
-            Section("Language") {
-                Picker("Language", selection: $language) {
-                    Text("English").tag("en")
-                    Text("Spanish").tag("es")
-                    Text("French").tag("fr")
-                    Text("German").tag("de")
-                    Text("Portuguese").tag("pt")
-                    Text("Italian").tag("it")
-                    Text("Japanese").tag("ja")
-                    Text("Chinese").tag("zh")
-                    Text("Korean").tag("ko")
-                    Text("Hindi").tag("hi")
-                    Text("Arabic").tag("ar")
-                    Text("Auto-detect").tag("auto")
+            settingsSection("Language Support") {
+                settingsRow("Primary Language") {
+                    Picker("", selection: $language) {
+                        Group {
+                            Text("English").tag("en")
+                            Text("Spanish").tag("es")
+                            Text("French").tag("fr")
+                            Text("German").tag("de")
+                            Text("Portuguese").tag("pt")
+                        }
+                        Group {
+                            Text("Italian").tag("it")
+                            Text("Japanese").tag("ja")
+                            Text("Chinese").tag("zh")
+                            Text("Korean").tag("ko")
+                            Text("Auto-detect").tag("auto")
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 150)
                 }
                 .onChange(of: language) { _, newValue in
                     SettingsManager.shared.language = newValue
                 }
             }
         }
-        .formStyle(.grouped)
-        .padding()
     }
 
     // MARK: - Enhancement Tab
 
     private var enhancementTab: some View {
-        Form {
-            Section("Claude API") {
-                HStack {
-                    if showAPIKey {
-                        TextField("API Key", text: $apiKey)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(.body, design: .monospaced))
-                    } else {
-                        SecureField("API Key", text: $apiKey)
-                            .textFieldStyle(.roundedBorder)
+        VStack(alignment: .leading, spacing: 24) {
+            settingsSection("Cloud Enrichment") {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        if showAPIKey {
+                            TextField("Claude API Key", text: $apiKey)
+                                .textFieldStyle(.plain)
+                                .font(.system(.body, design: .monospaced))
+                        } else {
+                            SecureField("Claude API Key", text: $apiKey)
+                                .textFieldStyle(.plain)
+                        }
+
+                        Button {
+                            showAPIKey.toggle()
+                        } label: {
+                            Image(systemName: showAPIKey ? "eye.slash.fill" : "eye.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    Button(showAPIKey ? "Hide" : "Show") {
-                        showAPIKey.toggle()
+                    .padding(10)
+                    .background(Color.primary.opacity(0.05))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
+                    )
+
+                    Link(destination: URL(string: "https://console.anthropic.com/settings/keys")!) {
+                        HStack(spacing: 4) {
+                            Text("Get an API key from Anthropic")
+                            Image(systemName: "arrow.up.right")
+                        }
+                        .font(.system(size: 11, weight: .medium))
                     }
-                    .buttonStyle(.borderless)
                 }
                 .onChange(of: apiKey) { _, newValue in
                     SettingsManager.shared.claudeAPIKey = newValue
                 }
-
-                Link("Get an API key from Anthropic",
-                     destination: URL(string: "https://console.anthropic.com/settings/keys")!)
-                    .font(.caption)
             }
 
-            Section("Features") {
-                Toggle("Text Enhancement", isOn: $enhancementEnabled)
-                    .onChange(of: enhancementEnabled) { _, newValue in
-                        SettingsManager.shared.enhancementEnabled = newValue
-                    }
-
-                if enhancementEnabled {
-                    Toggle("Context-Aware Formatting", isOn: $contextAware)
-                        .onChange(of: contextAware) { _, newValue in
-                            SettingsManager.shared.contextAwareFormatting = newValue
+            settingsSection("Advanced Features") {
+                VStack(spacing: 16) {
+                    Toggle("AI Text Enhancement", isOn: $enhancementEnabled)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .toggleStyle(SwitchToggleStyle(tint: .purple))
+                        .onChange(of: enhancementEnabled) { _, newValue in
+                            SettingsManager.shared.enhancementEnabled = newValue
                         }
 
-                    Text("Adapts tone and formatting based on the focused app (professional in email, casual in chat, technical in code editors).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
+                    if enhancementEnabled {
+                        VStack(alignment: .leading, spacing: 12) {
+                            settingsRow("Context-Aware Formatting") {
+                                Toggle("", isOn: $contextAware)
+                                    .labelsHidden()
+                                    .toggleStyle(SwitchToggleStyle(tint: .purple))
+                            }
+                            .onChange(of: contextAware) { _, newValue in
+                                SettingsManager.shared.contextAwareFormatting = newValue
+                            }
 
-            if enhancementEnabled {
-                Section("How It Works") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Label("Audio stays on your device (WhisperKit)", systemImage: "lock.shield")
-                        Label("Only text is sent to Claude API for cleanup", systemImage: "text.quote")
-                        Label("Removes filler words (um, uh, like...)", systemImage: "minus.circle")
-                        Label("Handles corrections (\"no wait, I meant...\")", systemImage: "arrow.uturn.backward")
-                        Label("Adds proper punctuation", systemImage: "textformat.abc")
+                            Text("Adapts tone and formatting based on your active application (Professional in Outlook, casual in Slack, precise in VS Code).")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .padding(.leading, 4)
+                        }
+                        .padding(12)
+                        .background(Color.purple.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
+                .animation(.spring(response: 0.3), value: enhancementEnabled)
             }
         }
-        .formStyle(.grouped)
-        .padding()
     }
 
     // MARK: - Dictionary Tab
 
     private var dictionaryTab: some View {
-        Form {
-            Section("Add Correction") {
-                HStack {
-                    TextField("Spoken word", text: $newWord)
-                        .textFieldStyle(.roundedBorder)
-                    Image(systemName: "arrow.right")
-                        .foregroundStyle(.secondary)
-                    TextField("Corrected", text: $newCorrection)
-                        .textFieldStyle(.roundedBorder)
-                    Button("Add") {
-                        personalDictionary.addCorrection(spoken: newWord, corrected: newCorrection)
-                        newWord = ""
-                        newCorrection = ""
-                    }
-                    .disabled(newWord.isEmpty || newCorrection.isEmpty)
-                }
+        VStack(alignment: .leading, spacing: 24) {
+            settingsSection("Custom Vocabulary") {
+                VStack(spacing: 12) {
+                    HStack(spacing: 8) {
+                        TextField("Spoken word", text: $newWord)
+                            .textFieldStyle(.plain)
+                            .padding(8)
+                            .background(Color.primary.opacity(0.05))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
 
-                Text("When the transcriber outputs the spoken word, it will be automatically corrected.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                        Image(systemName: "arrow.right")
+                            .foregroundStyle(.tertiary)
+
+                        TextField("Correction", text: $newCorrection)
+                            .textFieldStyle(.plain)
+                            .padding(8)
+                            .background(Color.primary.opacity(0.05))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                        Button {
+                            personalDictionary.addCorrection(spoken: newWord, corrected: newCorrection)
+                            newWord = ""
+                            newCorrection = ""
+                        } label: {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(newWord.isEmpty || newCorrection.isEmpty ? Color.secondary : Color.blue)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(newWord.isEmpty || newCorrection.isEmpty)
+                    }
+
+                    Text("Teach the engine specific names, acronyms, or corrections.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
             }
 
-            Section("Saved Corrections (\(personalDictionary.entries.count))") {
+            settingsSection("Library (\(personalDictionary.entries.count))") {
                 if personalDictionary.entries.isEmpty {
-                    Text("No corrections saved yet. Corrections will also be learned automatically when you edit transcriptions.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    VStack(spacing: 8) {
+                        Image(systemName: "book.closed")
+                            .font(.largeTitle)
+                            .foregroundStyle(.quaternary)
+                        Text("No custom entries yet")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 32)
                 } else {
-                    ForEach(Array(personalDictionary.entries.sorted(by: { $0.key < $1.key })), id: \.key) { key, value in
-                        HStack {
-                            Text(key)
-                                .foregroundStyle(.secondary)
-                                .strikethrough()
-                            Image(systemName: "arrow.right")
-                                .foregroundStyle(.tertiary)
-                                .font(.caption)
-                            Text(value)
-                                .fontWeight(.medium)
-                            Spacer()
-                            Button(role: .destructive) {
-                                personalDictionary.removeCorrection(spoken: key)
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.caption)
+                    VStack(spacing: 1) {
+                        ForEach(Array(personalDictionary.entries.sorted(by: { $0.key < $1.key })), id: \.key) { key, value in
+                            HStack {
+                                Text(key)
+                                    .foregroundStyle(.secondary)
+                                    .strikethrough()
+                                Image(systemName: "arrow.right")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                                Text(value)
+                                    .fontWeight(.semibold)
+                                Spacer()
+                                Button {
+                                    personalDictionary.removeCorrection(spoken: key)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary.opacity(0.5))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.borderless)
+                            .padding(10)
+                            .background(Color.primary.opacity(0.02))
                         }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(Color.primary.opacity(0.05), lineWidth: 0.5)
+                    )
                 }
             }
         }
-        .formStyle(.grouped)
-        .padding()
+    }
+
+    // MARK: - Components
+
+    private func settingsSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 4)
+
+            content()
+        }
+    }
+
+    private func settingsRow<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+            Spacer()
+            content()
+        }
+    }
+
+    private func modelCard(_ model: WhisperModel) -> some View {
+        let isSelected = selectedModel == model
+        let isDownloaded = modelManager.isModelDownloaded(model)
+        let isCurrentlyDownloading = modelManager.isDownloading && modelManager.currentDownloadModel == model
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(model.displayName)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+
+                        if isSelected && isDownloaded {
+                            HStack(spacing: 3) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.caption)
+                                Text("Active")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .foregroundStyle(.green)
+                        } else if isDownloaded {
+                            HStack(spacing: 3) {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.caption)
+                                Text("Ready")
+                                    .font(.system(size: 9, weight: .bold))
+                            }
+                            .foregroundStyle(.blue)
+                        }
+                    }
+
+                    Text(model.description)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                if isCurrentlyDownloading {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if isSelected && isDownloaded {
+                    // Active model — no action needed
+                } else if isDownloaded {
+                    Text("Tap to select")
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(.blue)
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 11))
+                        Text("Tap to download")
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            }
+            .padding(12)
+
+            // Download progress bar
+            if isCurrentlyDownloading {
+                VStack(alignment: .leading, spacing: 4) {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .tint(.blue)
+                    Text("Downloading model...")
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+            }
+        }
+        .background(
+            isSelected && isDownloaded
+                ? Color.green.opacity(0.06)
+                : isDownloaded
+                    ? Color.blue.opacity(0.04)
+                    : Color.primary.opacity(0.03)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(
+                    isSelected && isDownloaded
+                        ? Color.green.opacity(0.3)
+                        : isDownloaded
+                            ? Color.blue.opacity(0.15)
+                            : Color.clear,
+                    lineWidth: 1
+                )
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !isCurrentlyDownloading else { return }
+            if isDownloaded {
+                // Already downloaded — just switch to it
+                selectedModel = model
+                SettingsManager.shared.selectedModel = model
+                onModelChange?(model)
+            } else {
+                // Not downloaded — download and then switch
+                selectedModel = model
+                SettingsManager.shared.selectedModel = model
+                onModelDownload?(model)
+            }
+        }
+    }
+
+    private func shortcutKey(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.primary.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
+            )
+    }
+
+    private func permissionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Image(systemName: icon)
+                    .font(.caption)
+                Text(title)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(Color.primary.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
     }
 
     private func saveSettings() {
         SettingsManager.shared.claudeAPIKey = apiKey
         SettingsManager.shared.selectedModel = selectedModel
-        SettingsManager.shared.activationMode = activationMode
         SettingsManager.shared.enhancementEnabled = enhancementEnabled
         SettingsManager.shared.contextAwareFormatting = contextAware
         SettingsManager.shared.language = language
+        SettingsManager.shared.customHotkey = hotkey
+        SettingsManager.shared.toggleHotkey = toggleHotkey
     }
 }
