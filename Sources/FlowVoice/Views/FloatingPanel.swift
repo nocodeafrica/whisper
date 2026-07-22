@@ -84,115 +84,82 @@ struct FloatingPanelView: View {
         }
     }
 
-    static let stageWidth: CGFloat = 340
-    static let stageHeight: CGFloat = 300
+    // The visible box stays the original small pill. The transparent window
+    // around it is larger only so the waveform can spill past the pill edges
+    // when you speak, nothing clips it.
+    static let stageWidth: CGFloat = 300
+    static let stageHeight: CGFloat = 150
+    private let pillWidth: CGFloat = 176
+    private let pillHeight: CGFloat = 46
 
     var body: some View {
-        Group {
-            if appState.recordingState == .recording {
-                recordingStage
-            } else {
-                compactPill
-            }
-        }
-        .frame(width: Self.stageWidth, height: Self.stageHeight)
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: appState.recordingState)
+        pill
+            .frame(maxWidth: .infinity, maxHeight: .infinity) // center pill in the transparent window
+            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: appState.recordingState)
     }
 
-    // Recording: a visible box with the waveform blooming past its edges on loud speech.
-    private var recordingStage: some View {
-        VStack(spacing: 16) {
-            Spacer(minLength: 0)
-
-            ZStack {
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(Color.black.opacity(0.8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 26, style: .continuous)
-                            .stroke(appState.waveformAccent.opacity(0.25 + Double(appState.audioLevel) * 0.45),
-                                    lineWidth: 1 + CGFloat(appState.audioLevel) * 1.8)
-                    )
-                    .frame(width: 230, height: 132)
-                    .shadow(color: appState.waveformAccent.opacity(0.4), radius: 22, y: 6)
-
-                // Not clipped: overflow scaling lets it spill out of the box.
-                ReactiveWaveform(
-                    style: appState.waveformStyle,
-                    audioLevel: appState.audioLevel,
-                    color: appState.waveformAccent,
-                    height: 112,
-                    overflow: true,
-                    overflowGain: 1.1
-                )
-                .frame(width: 206)
-                .allowsHitTesting(false)
-            }
-            .frame(width: 230, height: 132)
-
-            stageControls
-        }
-        .padding(.bottom, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var stageControls: some View {
-        HStack(spacing: 12) {
+    private var pill: some View {
+        HStack(spacing: 8) {
             Button(action: onCancel) {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(.white.opacity(0.8))
-                    .frame(width: 30, height: 30)
-                    .background(Color.white.opacity(0.14))
+                    .frame(width: 28, height: 28)
+                    .background(Color.white.opacity(0.15))
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
+            .opacity(appState.recordingState == .recording ? 1 : 0)
 
-            Text("Listening")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundColor(.white.opacity(0.85))
+            Spacer(minLength: 0)
+
+            centerContent
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            Spacer(minLength: 0)
 
             Button(action: onStop) {
                 Image(systemName: "square.fill")
                     .font(.system(size: 10))
                     .foregroundColor(.white.opacity(0.8))
-                    .frame(width: 30, height: 30)
-                    .background(Color.white.opacity(0.14))
+                    .frame(width: 28, height: 28)
+                    .background(Color.white.opacity(0.15))
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
+            .opacity(appState.recordingState == .recording ? 1 : 0)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 40)
-        .background(Capsule().fill(Color.black.opacity(0.88)))
-        .overlay(Capsule().stroke(appState.waveformAccent.opacity(0.25), lineWidth: 1))
-    }
-
-    // Non-recording states: a compact pill centered in the transparent stage.
-    private var compactPill: some View {
-        centerContent
-            .padding(.horizontal, 14)
-            .frame(minWidth: 140, minHeight: 44)
-            .background(
-                Capsule()
-                    .fill(Color.black.opacity(0.85))
-                    .shadow(color: accentColor.opacity(0.3), radius: 8, x: 0, y: 4)
-            )
-            .overlay(Capsule().stroke(accentColor.opacity(0.3), lineWidth: 1))
-            .padding(.bottom, 14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .padding(.horizontal, 8)
+        .frame(width: pillWidth, height: pillHeight)
+        .background(
+            Capsule()
+                .fill(Color.black.opacity(0.85))
+                .shadow(color: accentColor.opacity(0.3), radius: 8, x: 0, y: 4)
+        )
+        .overlay(
+            Capsule()
+                .stroke(
+                    accentColor.opacity(appState.isRecording ? 0.6 + Double(appState.audioLevel) * 0.4 : 0.3),
+                    lineWidth: appState.isRecording ? 1.5 + CGFloat(appState.audioLevel) * 1.5 : 1
+                )
+        )
     }
 
     @ViewBuilder
     private var centerContent: some View {
         switch appState.recordingState {
         case .recording:
-            // Reactive waveform (user-selected style + accent)
+            // Sits inside the pill when quiet; spills out past the edges on loud
+            // speech because nothing here clips it.
             ReactiveWaveform(
                 style: appState.waveformStyle,
                 audioLevel: appState.audioLevel,
                 color: appState.waveformAccent,
-                height: 24
+                height: 26,
+                overflow: true,
+                overflowGain: 1.7
             )
+            .allowsHitTesting(false)
         case .transcribing, .enhancing:
             HStack(spacing: 6) {
                 ProgressView()
