@@ -9,30 +9,8 @@ enum RecordingState: Equatable {
     case error
 }
 
-// MARK: - Transcription History
-
-enum TranscriptionStatus: String, Codable {
-    case success
-    case failed
-}
-
-struct TranscriptionRecord: Identifiable, Codable {
-    let id: UUID
-    let text: String
-    let date: Date
-    let duration: TimeInterval
-    let wasEnhanced: Bool
-    var status: TranscriptionStatus
-
-    init(text: String, duration: TimeInterval = 0, wasEnhanced: Bool = false, status: TranscriptionStatus = .success) {
-        self.id = UUID()
-        self.text = text
-        self.date = Date()
-        self.duration = duration
-        self.wasEnhanced = wasEnhanced
-        self.status = status
-    }
-}
+// TranscriptionStatus and TranscriptionRecord now live in
+// Storage/TranscriptionRecord.swift (SwiftData model).
 
 struct CustomHotkey: Codable, Equatable {
     var keyCode: Int64
@@ -164,12 +142,17 @@ final class AppState {
     var isDockExpanded: Bool = false
     var audioLevel: Float = 0.0
 
-    // Transcription history (last 20)
-    var transcriptionHistory: [TranscriptionRecord] = []
+    // Persistent history (SwiftData-backed via HistoryStore)
+    var historyStore: HistoryStore?
     var recordingStartTime: Date?
 
-    private static let historyKey = "FlowVoice_TranscriptionHistory"
-    private static let maxHistory = 20
+    var recentHistory: [TranscriptionRecord] {
+        historyStore?.fetchRecent(limit: 5) ?? []
+    }
+
+    var historyCount: Int {
+        historyStore?.totalCount() ?? 0
+    }
 
     var isRecording: Bool {
         recordingState == .recording
@@ -188,23 +171,19 @@ final class AppState {
         recordingState == .error
     }
 
-    init() {
-        loadHistory()
+    init() {}
+
+    func attachStore(_ store: HistoryStore) {
+        historyStore = store
     }
 
-    func addToHistory(_ text: String, wasEnhanced: Bool = false, status: TranscriptionStatus = .success) {
+    func addToHistory(_ text: String, wasEnhanced: Bool = false, status: TranscriptionStatus = .success, appName: String? = nil) {
         let duration = recordingStartTime.map { Date().timeIntervalSince($0) } ?? 0
-        let record = TranscriptionRecord(text: text, duration: duration, wasEnhanced: wasEnhanced, status: status)
-        transcriptionHistory.insert(record, at: 0)
-        if transcriptionHistory.count > Self.maxHistory {
-            transcriptionHistory = Array(transcriptionHistory.prefix(Self.maxHistory))
-        }
-        saveHistory()
+        historyStore?.add(text: text, duration: duration, wasEnhanced: wasEnhanced, status: status, appName: appName)
     }
 
     func clearHistory() {
-        transcriptionHistory.removeAll()
-        saveHistory()
+        historyStore?.clearAll()
     }
 
     func reset() {
@@ -217,16 +196,4 @@ final class AppState {
         recordingStartTime = nil
     }
 
-    private func saveHistory() {
-        if let data = try? JSONEncoder().encode(transcriptionHistory) {
-            UserDefaults.standard.set(data, forKey: Self.historyKey)
-        }
-    }
-
-    private func loadHistory() {
-        if let data = UserDefaults.standard.data(forKey: Self.historyKey),
-           let history = try? JSONDecoder().decode([TranscriptionRecord].self, from: data) {
-            transcriptionHistory = history
-        }
-    }
 }

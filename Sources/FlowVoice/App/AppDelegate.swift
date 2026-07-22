@@ -1,6 +1,7 @@
 import Cocoa
 import SwiftUI
 import AVFoundation
+import SwiftData
 import os.log
 
 /// File-based logger for debugging (NSLog is invisible when launched from Finder)
@@ -49,6 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let floatingPanel = FloatingPanelController()
     private let dockWidget = DockWidgetController()
     private var settingsWindow: NSWindow?
+    private var historyWindow: NSWindow?
+
+    // History persistence
+    private var modelContainer: ModelContainer?
 
     // State for command mode
     private var selectedTextBeforeCommand: String?
@@ -56,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         FlowLog.log("App launching...")
+        setupHistoryStore()
         setupClaudeClient()
         setupMenuBar()
         setupHotkeys()
@@ -188,6 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 },
                 onModelDownload: { [weak self] model in
                     self?.downloadModel(model)
+                },
+                onOpenHistory: { [weak self] in
+                    self?.popover?.performClose(nil)
+                    self?.openHistory()
                 },
                 onQuit: {
                     NSApplication.shared.terminate(nil)
@@ -520,7 +530,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             textInserter.insertText(finalText)
 
             // Save to history
-            appState.addToHistory(finalText, wasEnhanced: wasEnhanced)
+            let insertedApp = contextDetector.detectCurrentApp().name
+            appState.addToHistory(finalText, wasEnhanced: wasEnhanced, appName: insertedApp)
 
             // Auto-expand dock so the user can see/copy the transcription
             // (especially useful when no input field is focused)
@@ -539,7 +550,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Save failed transcription to history so user can see what went wrong
             let partial = appState.currentTranscript
             if !partial.isEmpty {
-                appState.addToHistory(partial, status: .failed)
+                appState.addToHistory(partial, status: .failed, appName: nil)
             }
             dockWidget.expand()
             // Show error for 3 seconds before hiding
@@ -772,5 +783,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         self.settingsWindow = window
+    }
+
+    private func setupHistoryStore() {
+        do {
+            let container = try ModelContainer(for: TranscriptionRecord.self)
+            self.modelContainer = container
+            let store = HistoryStore(context: container.mainContext)
+            HistoryMigrator.migrateIfNeeded(store: store)
+            appState.attachStore(store)
+        } catch {
+            NSLog("[FlowVoice] Failed to init history store: \(error.localizedDescription)")
+        }
+    }
+
+    func openHistory() {
+        if let window = historyWindow, window.isVisible {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        guard let store = appState.historyStore else { return }
+
+        let view = HistoryView(store: store) { [weak self] text in
+            self?.reinsertFromHistory(text)
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 460),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "FlowVoice History"
+        window.contentViewController = NSHostingController(rootView: view)
+        window.center()
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        self.historyWindow = window
+    }
+
+    private func reinsertFromHistory(_ text: String) {
+        // Re-insert into whatever app is now frontmost. Mirror the normal insertion path.
+        textInserter.insertText(text)
     }
 }
