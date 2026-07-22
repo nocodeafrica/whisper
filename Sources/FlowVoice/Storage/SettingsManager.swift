@@ -17,6 +17,22 @@ final class SettingsManager {
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
         static let hotkeyOption = "hotkeyOption"
         static let toggleHotkeyOption = "toggleHotkeyOption"
+        static let waveformStyle = "waveformStyle"
+        static let waveformAccentHex = "waveformAccentHex"
+    }
+
+    var waveformStyle: WaveformStyle {
+        get {
+            guard let raw = defaults.string(forKey: Keys.waveformStyle),
+                  let style = WaveformStyle(rawValue: raw) else { return .oscilloscope }
+            return style
+        }
+        set { defaults.set(newValue.rawValue, forKey: Keys.waveformStyle) }
+    }
+
+    var waveformAccentHex: String {
+        get { defaults.string(forKey: Keys.waveformAccentHex) ?? WaveformAccent.defaultHex }
+        set { defaults.set(newValue, forKey: Keys.waveformAccentHex) }
     }
 
     var claudeAPIKey: String {

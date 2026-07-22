@@ -146,6 +146,15 @@ final class AppState {
     var historyStore: HistoryStore?
     var recordingStartTime: Date?
 
+    // Waveform appearance (persisted via SettingsManager, mirrored here so views react)
+    var waveformStyle: WaveformStyle = SettingsManager.shared.waveformStyle {
+        didSet { SettingsManager.shared.waveformStyle = waveformStyle }
+    }
+    var waveformAccentHex: String = SettingsManager.shared.waveformAccentHex {
+        didSet { SettingsManager.shared.waveformAccentHex = waveformAccentHex }
+    }
+    var waveformAccent: Color { Color(hex: waveformAccentHex) }
+
     var recentHistory: [TranscriptionRecord] {
         historyStore?.fetchRecent(limit: 5) ?? []
     }

@@ -747,6 +747,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let settingsView = SettingsView(
+            appState: appState,
             modelManager: modelManager,
             onModelChange: { [weak self] model in
                 self?.changeModel(to: model)

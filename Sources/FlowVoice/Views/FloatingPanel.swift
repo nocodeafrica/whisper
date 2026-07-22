@@ -139,9 +139,13 @@ struct FloatingPanelView: View {
     private var centerContent: some View {
         switch appState.recordingState {
         case .recording:
-            // Linear Audio Visualizer
-            LinearAudioVisualizer(audioLevel: appState.audioLevel, color: accentColor)
-                .frame(height: 24)
+            // Reactive waveform (user-selected style + accent)
+            ReactiveWaveform(
+                style: appState.waveformStyle,
+                audioLevel: appState.audioLevel,
+                color: appState.waveformAccent,
+                height: 24
+            )
         case .transcribing, .enhancing:
             HStack(spacing: 6) {
                 ProgressView()
@@ -173,19 +177,6 @@ struct FloatingPanelView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(.gray)
         }
-    }
-}
-
-// MARK: - Linear Audio Visualizer
-
-/// Retained name for existing call sites. Forwards to the reactive engine in
-/// ReactiveWaveform.swift.
-struct LinearAudioVisualizer: View {
-    var audioLevel: Float
-    var color: Color
-
-    var body: some View {
-        ReactiveWaveform(audioLevel: audioLevel, color: color, height: 24)
     }
 }
 

@@ -13,6 +13,7 @@ struct SettingsView: View {
     @State private var showAPIKey = false
     @State private var selectedTab = 0
 
+    @Bindable var appState: AppState
     var modelManager: ModelManager
     var onModelChange: ((WhisperModel) -> Void)?
     var onHotkeyChange: ((CustomHotkey) -> Void)?
@@ -56,6 +57,13 @@ struct SettingsView: View {
                 }
                 .tabItem { Label("Dictionary", systemImage: "character.book.closed.fill") }
                 .tag(3)
+
+                ScrollView {
+                    appearanceTab
+                        .padding(20)
+                }
+                .tabItem { Label("Appearance", systemImage: "waveform.path.ecg") }
+                .tag(4)
             }
             .navigationTitle(tabTitle)
         }
@@ -71,8 +79,87 @@ struct SettingsView: View {
         case 1: return "Transcription Engine"
         case 2: return "AI Enhancement"
         case 3: return "Personal Dictionary"
+        case 4: return "Appearance"
         default: return "Settings"
         }
+    }
+
+    // MARK: - Appearance Tab
+
+    private var appearanceTab: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            settingsSection("Waveform Style") {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                    GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(WaveformStyle.allCases) { style in
+                        waveformStyleTile(style)
+                    }
+                }
+            }
+
+            settingsSection("Accent Color") {
+                HStack(spacing: 12) {
+                    ForEach(WaveformAccent.presets, id: \.hex) { preset in
+                        let selected = appState.waveformAccentHex.caseInsensitiveCompare(preset.hex) == .orderedSame
+                        Button {
+                            appState.waveformAccentHex = preset.hex
+                        } label: {
+                            Circle()
+                                .fill(Color(hex: preset.hex))
+                                .frame(width: 30, height: 30)
+                                .overlay(
+                                    Circle().strokeBorder(Color.primary, lineWidth: selected ? 2.5 : 0)
+                                        .padding(-3)
+                                )
+                                .shadow(color: Color(hex: preset.hex).opacity(0.5), radius: selected ? 6 : 0)
+                        }
+                        .buttonStyle(.plain)
+                        .help(preset.name)
+                    }
+                    Spacer()
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    private func waveformStyleTile(_ style: WaveformStyle) -> some View {
+        let selected = appState.waveformStyle == style
+        return Button {
+            appState.waveformStyle = style
+        } label: {
+            VStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.black.opacity(0.9))
+                    ReactiveWaveform(
+                        style: style,
+                        color: appState.waveformAccent,
+                        height: 52,
+                        synthetic: true
+                    )
+                    .padding(.horizontal, 10)
+                }
+                .frame(height: 66)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(selected ? appState.waveformAccent : Color.white.opacity(0.08),
+                                      lineWidth: selected ? 2 : 1)
+                )
+
+                HStack(spacing: 5) {
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(appState.waveformAccent)
+                    }
+                    Text(style.displayName)
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? .primary : .secondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - General Tab

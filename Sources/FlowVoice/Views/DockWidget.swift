@@ -177,8 +177,12 @@ struct DockWidgetView: View {
                 Spacer(minLength: 0)
 
                 // Audio visualizer
-                LinearAudioVisualizer(audioLevel: appState.audioLevel, color: accentColor)
-                    .frame(height: 20)
+                ReactiveWaveform(
+                    style: appState.waveformStyle,
+                    audioLevel: appState.audioLevel,
+                    color: appState.waveformAccent,
+                    height: 20
+                )
 
                 Spacer(minLength: 0)
 
