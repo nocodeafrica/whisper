@@ -6,6 +6,7 @@ struct MenuBarView: View {
     var onOpenSettings: (() -> Void)?
     var onModelChange: ((WhisperModel) -> Void)?
     var onModelDownload: ((WhisperModel) -> Void)?
+    var onOpenHistory: (() -> Void)?
     var onQuit: (() -> Void)?
 
     @State private var showModelPicker = false
@@ -127,7 +128,7 @@ struct MenuBarView: View {
                 .opacity(0.5)
 
             // Transcription History
-            if !appState.transcriptionHistory.isEmpty {
+            if !appState.recentHistory.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("RECENT TRANSCRIPTIONS")
@@ -143,14 +144,24 @@ struct MenuBarView: View {
                     }
                     .padding(.bottom, 2)
 
-                    ScrollView(.vertical, showsIndicators: true) {
-                        VStack(spacing: 4) {
-                            ForEach(appState.transcriptionHistory) { record in
-                                historyRow(record)
-                            }
+                    VStack(spacing: 4) {
+                        ForEach(appState.recentHistory) { record in
+                            historyRow(record)
                         }
                     }
-                    .frame(maxHeight: 140)
+
+                    Button {
+                        onOpenHistory?()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock.arrow.circlepath")
+                            Text("Open History (\(appState.historyCount))")
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .padding(.top, 2)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
