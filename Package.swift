@@ -16,6 +16,11 @@ let package = Package(
                 .product(name: "WhisperKit", package: "WhisperKit")
             ],
             path: "Sources/FlowVoice"
+        ),
+        .testTarget(
+            name: "FlowVoiceTests",
+            dependencies: ["FlowVoice"],
+            path: "Tests/FlowVoiceTests"
         )
     ]
 )
