@@ -148,15 +148,21 @@ struct ReactiveWaveform: View {
     var color: Color
     var height: CGFloat = 26
     var synthetic = false
+    /// When true the view scales past its own bounds as loudness rises, so it
+    /// bursts out of the container. The ancestor must not clip and must have room.
+    var overflow = false
+    var overflowGain: CGFloat = 0.9
 
     @StateObject private var engine = WaveformEngine()
 
     var body: some View {
         let snap = engine.snapshot() // @MainActor read in body; observes frame ticks
+        let scale = overflow ? 1 + min(1.0, snap.energy) * overflowGain : 1
         Canvas { ctx, size in
             WaveformRenderer.draw(style: style, ctx: &ctx, size: size, snap: snap, accent: color)
         }
         .frame(height: height)
+        .scaleEffect(scale, anchor: .center)
         .onAppear { engine.synthetic = synthetic; engine.start() }
         .onDisappear { engine.stop() }
         .onChange(of: audioLevel) { _, v in engine.target = CGFloat(max(0, min(1, v))) }
@@ -255,8 +261,8 @@ enum WaveformRenderer {
                 let k = CGFloat(i) / CGFloat(pts)
                 let x = k * w
                 let env = sin(k * .pi)
-                let y = cy + sin(k * 10 - ph * 6) * amp * h * 0.32 * env
-                          + sin(k * 23 + ph * 9) * amp * h * 0.12 * env
+                let y = cy + sin(k * 10 - ph * 6) * amp * h * 0.42 * env
+                          + sin(k * 23 + ph * 9) * amp * h * 0.16 * env
                 if i == 0 { p.move(to: CGPoint(x: x, y: y)) } else { p.addLine(to: CGPoint(x: x, y: y)) }
             }
             return p
@@ -270,7 +276,7 @@ enum WaveformRenderer {
     // 4. Liquid orb
     private static func orb(_ ctx: inout GraphicsContext, _ w: CGFloat, _ h: CGFloat,
                             _ snap: WaveSnapshot, _ amp: CGFloat, _ accent: Color) {
-        let cx = w / 2, cy = h / 2, r = min(w, h) * 0.24, pts = 64, ph = snap.phase
+        let cx = w / 2, cy = h / 2, r = min(w, h) * 0.34, pts = 64, ph = snap.phase
         var p = Path()
         for i in 0...pts {
             let a = CGFloat(i) / CGFloat(pts) * .pi * 2
