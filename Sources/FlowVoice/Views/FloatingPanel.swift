@@ -178,33 +178,14 @@ struct FloatingPanelView: View {
 
 // MARK: - Linear Audio Visualizer
 
+/// Retained name for existing call sites. Forwards to the reactive engine in
+/// ReactiveWaveform.swift.
 struct LinearAudioVisualizer: View {
     var audioLevel: Float
     var color: Color
-    
-    private let barCount = 7
-    private let spacing: CGFloat = 4
-    
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
-            let time = context.date.timeIntervalSinceReferenceDate
-            let level = CGFloat(audioLevel)
-            
-            HStack(spacing: spacing) {
-                ForEach(0..<barCount, id: \.self) { i in
-                    // Organic wave motion
-                    let wave = sin(CGFloat(i) * 1.2 + CGFloat(time) * 8.0) * 0.5 + 0.5
-                    // Height responds to audio level combined with the wave
-                    let height = max(4, level * 20 * wave + level * 8)
-                    
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(color)
-                        .frame(width: 4, height: min(24, height))
-                }
-            }
-            .frame(height: 24, alignment: .center)
-            .animation(.linear(duration: 0.1), value: level)
-        }
+        ReactiveWaveform(audioLevel: audioLevel, color: color, height: 24)
     }
 }
 

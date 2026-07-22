@@ -336,7 +336,13 @@ struct DockWidgetView: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(spacing: 4) {
                         ForEach(appState.recentHistory) { record in
-                            historyItemView(record)
+                            DockHistoryCard(
+                                record: record,
+                                accent: accentColor,
+                                isCopied: copiedId == record.id,
+                                onCopy: { copyRecord(record) },
+                                onRetry: { onRetry(record) }
+                            )
                         }
                     }
                     .padding(.horizontal, 10)
@@ -358,111 +364,15 @@ struct DockWidgetView: View {
 
     // MARK: - History Item
 
-    private func historyItemView(_ record: TranscriptionRecord) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Text content
-            Text(record.text)
-                .font(.system(size: 12, weight: .regular))
-                .foregroundColor(.white.opacity(0.85))
-                .lineLimit(4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Metadata + actions
-            HStack(spacing: 8) {
-                // Timestamp
-                Text(record.date, style: .relative)
-                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                    .foregroundColor(.white.opacity(0.3))
-
-                if record.wasEnhanced {
-                    Text("Enhanced")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundColor(.purple.opacity(0.7))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Color.purple.opacity(0.15))
-                        .clipShape(Capsule())
-                }
-
-                if record.status == .failed {
-                    Text("Failed")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundColor(.red.opacity(0.7))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Color.red.opacity(0.15))
-                        .clipShape(Capsule())
-                }
-
-                Spacer()
-
-                if record.status == .failed {
-                    retryButton(record)
-                }
-                copyButton(record)
+    private func copyRecord(_ record: TranscriptionRecord) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(record.text, forType: .string)
+        copiedId = record.id
+        let thisId = record.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if copiedId == thisId {
+                copiedId = nil
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color.white.opacity(record.status == .failed ? 0.04 : 0.03))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(
-                    record.status == .failed ? Color.red.opacity(0.15) : Color.white.opacity(0.04),
-                    lineWidth: 0.5
-                )
-        )
-    }
-
-    @ViewBuilder
-    private func retryButton(_ record: TranscriptionRecord) -> some View {
-        Button {
-            onRetry(record)
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.system(size: 9))
-                Text("Retry")
-                    .font(.system(size: 9, weight: .medium))
-            }
-            .foregroundColor(.orange.opacity(0.8))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(Color.orange.opacity(0.1))
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func copyButton(_ record: TranscriptionRecord) -> some View {
-        let isCopied = (copiedId == record.id)
-        Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(record.text, forType: .string)
-            copiedId = record.id
-            let thisId = record.id
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                if copiedId == thisId {
-                    copiedId = nil
-                }
-            }
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                    .font(.system(size: 9))
-                Text(isCopied ? "Copied" : "Copy")
-                    .font(.system(size: 9, weight: .medium))
-            }
-            .foregroundColor(isCopied ? .green.opacity(0.8) : .white.opacity(0.5))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(Color.white.opacity(isCopied ? 0.08 : 0.05))
-            .clipShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 }
