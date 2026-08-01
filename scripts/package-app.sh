@@ -75,8 +75,15 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "==> Signing (ad-hoc)"
-codesign --force --deep --sign - \
+# Stable identity keeps the TCC Accessibility grant valid across rebuilds;
+# ad-hoc signing changes the code hash every build and silently revokes it.
+if security find-identity -v -p codesigning | grep -q '"FlowVoice Dev"'; then
+  SIGN_ID="FlowVoice Dev"
+else
+  SIGN_ID="-"
+fi
+echo "==> Signing (identity: $SIGN_ID)"
+codesign --force --deep --sign "$SIGN_ID" \
   --entitlements "$ROOT/Sources/FlowVoice/Resources/FlowVoice.entitlements" "$STAGE"
 
 echo "==> Installing to $APP"
