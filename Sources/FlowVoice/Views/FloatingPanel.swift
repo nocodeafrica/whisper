@@ -72,7 +72,7 @@ struct FloatingPanelView: View {
     private var accentColor: Color {
         switch appState.recordingState {
         case .recording:
-            return Color(red: 0.2, green: 0.85, blue: 0.4) // Green
+            return appState.waveformAccent // follows the accent picked in Settings
         case .transcribing, .enhancing:
             return Color(red: 0.6, green: 0.4, blue: 0.9) // Purple
         case .inserting:
@@ -91,6 +91,11 @@ struct FloatingPanelView: View {
     static let stageHeight: CGFloat = 150
     private let pillWidth: CGFloat = 176
     private let pillHeight: CGFloat = 46
+
+    /// 0...1 voice envelope while recording; drives pill growth alongside the waveform.
+    private var growth: CGFloat {
+        appState.isRecording ? CGFloat(min(max(appState.audioLevel, 0), 1)) : 0
+    }
 
     var body: some View {
         pill
@@ -130,11 +135,12 @@ struct FloatingPanelView: View {
             .opacity(appState.recordingState == .recording ? 1 : 0)
         }
         .padding(.horizontal, 8)
-        .frame(width: pillWidth, height: pillHeight)
+        // Pill breathes with the voice: up to +64pt wide, +26pt tall on loud speech.
+        .frame(width: pillWidth + growth * 64, height: pillHeight + growth * 26)
         .background(
             Capsule()
                 .fill(Color.black.opacity(0.85))
-                .shadow(color: accentColor.opacity(0.3), radius: 8, x: 0, y: 4)
+                .shadow(color: accentColor.opacity(0.3 + Double(growth) * 0.35), radius: 8 + growth * 10, x: 0, y: 4)
         )
         .overlay(
             Capsule()
@@ -143,6 +149,7 @@ struct FloatingPanelView: View {
                     lineWidth: appState.isRecording ? 1.5 + CGFloat(appState.audioLevel) * 1.5 : 1
                 )
         )
+        .animation(.spring(response: 0.22, dampingFraction: 0.6), value: growth)
     }
 
     @ViewBuilder
