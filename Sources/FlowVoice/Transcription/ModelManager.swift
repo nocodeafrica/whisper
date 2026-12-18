@@ -28,7 +28,7 @@ final class ModelManager {
     }
 
     func isModelDownloaded(_ model: WhisperModel) -> Bool {
-        downloadedModels.contains(model.rawValue)
+        TranscriptionEngine.localFolder(for: model) != nil || downloadedModels.contains(model.rawValue)
     }
 
     func markModelDownloaded(_ model: WhisperModel) {

@@ -7,12 +7,12 @@ final class PersonalDictionary {
 
     private let fileURL: URL
 
-    init() {
+    init(directory: URL? = nil) {
         let appSupport = FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
         ).first!
-        let dir = appSupport.appendingPathComponent("FlowVoice", isDirectory: true)
+        let dir = directory ?? appSupport.appendingPathComponent("FlowVoice", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("personal_dictionary.json")
         load()
@@ -37,12 +37,12 @@ final class PersonalDictionary {
         var result = text
         for (spoken, corrected) in entries {
             // Case-insensitive word boundary replacement
-            let pattern = "\\b\(NSRegularExpression.escapedPattern(for: spoken))\\b"
+            let pattern = "(?<![\\p{L}\\p{N}])\(NSRegularExpression.escapedPattern(for: spoken))(?![\\p{L}\\p{N}])"
             if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) {
                 result = regex.stringByReplacingMatches(
                     in: result,
                     range: NSRange(result.startIndex..., in: result),
-                    withTemplate: corrected
+                    withTemplate: NSRegularExpression.escapedTemplate(for: corrected)
                 )
             }
         }

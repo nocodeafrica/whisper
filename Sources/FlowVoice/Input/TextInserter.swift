@@ -10,8 +10,8 @@ final class TextInserter {
     /// Insert text into the currently focused application by using the clipboard and simulating Cmd+V.
     /// Saves and restores the previous clipboard contents.
     /// Call from the main thread.
-    func insertText(_ text: String) {
-        guard !text.isEmpty else { return }
+    func insertText(_ text: String, into target: NSRunningApplication) {
+        guard !text.isEmpty, target.isActive else { return }
 
         let pasteboard = NSPasteboard.general
 
@@ -29,13 +29,17 @@ final class TextInserter {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
 
+        let pasteRevision = pasteboard.changeCount
+
         // Schedule the paste on the next run loop iteration.
         // This avoids blocking the main thread while giving the pasteboard a moment.
         DispatchQueue.main.async { [self] in
-            simulatePaste()
+            guard pasteboard.changeCount == pasteRevision else { return }
+            if target.isActive { simulatePaste() }
 
             // Restore clipboard after the paste has time to complete
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                guard pasteboard.changeCount == pasteRevision else { return }
                 pasteboard.clearContents()
                 for savedItem in savedItems {
                     let newItem = NSPasteboardItem()

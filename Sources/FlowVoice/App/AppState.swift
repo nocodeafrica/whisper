@@ -72,7 +72,7 @@ struct CustomHotkey: Codable, Equatable {
     static let `default` = fnGlobe
 
     static let presets: [CustomHotkey] = [
-        .rightOption, .leftOption, .leftControl, .rightControl, .rightCommand, .rightShift
+        .rightOption, .leftOption, .leftControl, .rightControl, .rightCommand, .rightShift,
     ]
 
     // MARK: - Display
@@ -94,7 +94,7 @@ enum DictationMode: Equatable {
     case command
 }
 
-enum WhisperModel: String, CaseIterable, Identifiable {
+enum WhisperModel: String, Codable, CaseIterable, Identifiable {
     case base = "base"
     case small = "small"
     case medium = "medium"
@@ -127,6 +127,17 @@ final class AppState {
     var recordingState: RecordingState = .idle
     var dictationMode: DictationMode = .dictation
 
+    var liveDraft: TranscriptDraft?
+    var recoverable: [InterruptedRecording] = []
+    var capturedSamples = 0
+    var isRecovering = false
+    var preserveConversation: Bool {
+        didSet { settings.preserveConversation = preserveConversation }
+    }
+    var protectDraft: Bool {
+        liveDraft != nil
+            && (capturedSamples >= 10 * SpeechWindow.rate || (recordingStartTime?.timeIntervalSinceNow ?? 0) <= -10)
+    }
     var currentTranscript: String = ""
     var enhancedText: String = ""
     var statusMessage: String = "Ready"
@@ -137,9 +148,42 @@ final class AppState {
     var isModelDownloading: Bool = false
     var modelDownloadProgress: Double = 0.0
 
-    var showSettings: Bool = false
-    var showFloatingPanel: Bool = false
+    var page: FlowPage = .home
+    var settingsTab: SettingsTab = .general
+    var commandIndex = 1
+    var sheet: FlowSheet?
+    var notice: String?
+    var language = SettingsManager.shared.language {
+        didSet { SettingsManager.shared.language = language }
+    }
+    var holdKey = SettingsManager.shared.customHotkey
+    var tapKey = SettingsManager.shared.toggleHotkey
+    var showDock = UserDefaults.standard.object(forKey: "showDock") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showDock, forKey: "showDock") }
+    }
+    var microphones: [Microphone] = []
+    var microphoneUID = UserDefaults.standard.string(forKey: "microphoneUID") ?? "" {
+        didSet { UserDefaults.standard.set(microphoneUID, forKey: "microphoneUID") }
+    }
+    var microphoneName: String {
+        microphones.first(where: { $0.id == microphoneUID || (microphoneUID.isEmpty && $0.isDefault) })?.name
+            ?? "System default"
+    }
+    var canRecord: Bool { isModelLoaded && recordingState == .idle && !isModelDownloading }
+    var modelError: String?
+    private let settings: SettingsManager
+    var displayName: String {
+        didSet { settings.firstName = displayName }
+    }
+    var previousApplication: NSRunningApplication?
+    var homeVisible = false
+    var isShortcutCapture = false
     var isDockExpanded: Bool = false
+    var dockOpensBelow = false
+    var recorderCenter: CGPoint? {
+        get { settings.floatingPanelPosition }
+        set { settings.floatingPanelPosition = newValue }
+    }
     var audioLevel: Float = 0.0
 
     // Persistent history (SwiftData-backed via HistoryStore)
@@ -147,11 +191,12 @@ final class AppState {
     var recordingStartTime: Date?
 
     // Waveform appearance (persisted via SettingsManager, mirrored here so views react)
-    var waveformStyle: WaveformStyle = SettingsManager.shared.waveformStyle {
-        didSet { SettingsManager.shared.waveformStyle = waveformStyle }
+    var previousLook: (style: WaveformStyle, hex: String)? { settings.previousLook }
+    var waveformStyle: WaveformStyle {
+        didSet { settings.waveformStyle = waveformStyle }
     }
-    var waveformAccentHex: String = SettingsManager.shared.waveformAccentHex {
-        didSet { SettingsManager.shared.waveformAccentHex = waveformAccentHex }
+    var waveformAccentHex: String {
+        didSet { settings.waveformAccentHex = waveformAccentHex }
     }
     var waveformAccent: Color { Color(hex: waveformAccentHex) }
 
@@ -180,13 +225,21 @@ final class AppState {
         recordingState == .error
     }
 
-    init() {}
+    init(settings: SettingsManager = .shared) {
+        self.settings = settings
+        preserveConversation = settings.preserveConversation
+        displayName = settings.firstName
+        waveformStyle = settings.waveformStyle
+        waveformAccentHex = settings.waveformAccentHex
+    }
 
     func attachStore(_ store: HistoryStore) {
         historyStore = store
     }
 
-    func addToHistory(_ text: String, wasEnhanced: Bool = false, status: TranscriptionStatus = .success, appName: String? = nil) {
+    func addToHistory(
+        _ text: String, wasEnhanced: Bool = false, status: TranscriptionStatus = .success, appName: String? = nil
+    ) {
         let duration = recordingStartTime.map { Date().timeIntervalSince($0) } ?? 0
         historyStore?.add(text: text, duration: duration, wasEnhanced: wasEnhanced, status: status, appName: appName)
     }
@@ -196,7 +249,11 @@ final class AppState {
     }
 
     func reset() {
+        audioLevel = 0
         recordingState = .idle
+        liveDraft = nil
+        capturedSamples = 0
+        isRecovering = false
         currentTranscript = ""
         enhancedText = ""
         statusMessage = "Ready"

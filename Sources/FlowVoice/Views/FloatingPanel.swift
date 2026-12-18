@@ -1,221 +1,127 @@
-import SwiftUI
 import Cocoa
+import SwiftUI
 
-// MARK: - Floating Panel Window
+/// Store the center of the pill in screen coordinates, independent of the size
+/// of the waveform and the placement of the history card.
+struct RecorderPlacement {
+    let frame: CGRect
+    let opensBelow: Bool
+
+    static func resolve(center: CGPoint?, size: CGSize, expanded: Bool, screens: [CGRect]) -> Self {
+        let fallback = screens.first ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
+        let target = center.flatMap { point in
+            screens.first { $0.contains(point) }
+                ?? screens.first {
+                    // A center over the Dock or menu bar should settle against that
+                    // edge. Only fall back to the main screen if the pill is gone.
+                    $0.insetBy(dx: -size.width / 2, dy: -32).contains(point)
+                }
+        }
+        let screen = target ?? fallback
+        let point = (target != nil ? center : nil) ?? CGPoint(x: screen.midX, y: screen.minY + 40)
+        let below = expanded && point.y + size.height - 32 > screen.maxY && point.y > screen.midY
+        let anchorY: CGFloat = expanded ? (below ? size.height - 32 : 32) : size.height / 2
+        let origin = CGPoint(
+            x: min(max(point.x - size.width / 2, screen.minX), screen.maxX - size.width),
+            y: min(max(point.y - anchorY, screen.minY), screen.maxY - size.height))
+        return Self(frame: CGRect(origin: origin, size: size), opensBelow: below)
+    }
+
+    static func anchor(frame: CGRect, expanded: Bool, opensBelow: Bool) -> CGPoint {
+        CGPoint(x: frame.midX, y: expanded ? (opensBelow ? frame.maxY - 32 : frame.minY + 32) : frame.midY)
+    }
+}
+
+/// Handle only the waveform and timer. The disclosure, cancel and finish buttons
+/// remain ordinary buttons. A drag can never also start a recording on mouse-up.
+final class RecorderHandle: NSView {
+    var click: (() -> Void)?
+    var moved: ((NSRect) -> Void)?
+    private var press: (point: CGPoint, origin: CGPoint)?
+    private var dragging = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        dragging = false
+        press = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let press, let window else { return }
+        let now = window.convertPoint(toScreen: event.locationInWindow)
+        let dx = now.x - press.point.x
+        let dy = now.y - press.point.y
+        guard dragging || hypot(dx, dy) >= 3 else { return }
+        dragging = true
+        NSCursor.closedHand.set()
+        window.setFrameOrigin(CGPoint(x: press.origin.x + dx, y: press.origin.y + dy))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard press != nil, let window else { return }
+        press = nil
+        if dragging {
+            dragging = false
+            NSCursor.openHand.set()
+            moved?(window.frame)
+        } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            click?()
+        }
+    }
+}
+
+struct RecorderDrag: NSViewRepresentable {
+    let app: AppDelegate
+    let click: () -> Void
+    func makeNSView(context: Context) -> RecorderHandle { RecorderHandle(frame: .zero) }
+    func updateNSView(_ view: RecorderHandle, context: Context) {
+        view.click = click
+        view.moved = { [weak app] frame in app?.saveRecorderFrame(frame) }
+    }
+}
 
 @MainActor
-final class FloatingPanelController {
+final class DockWidgetController {
     private var panel: NSPanel?
-    private var hostingView: NSHostingView<FloatingPanelView>?
+    private weak var app: AppDelegate?
 
-    func show(appState: AppState, onCancel: @escaping () -> Void, onStop: @escaping () -> Void) {
-        if panel != nil {
-            panel?.orderFront(nil)
-            return
-        }
-
-        let panelView = FloatingPanelView(appState: appState, onCancel: onCancel, onStop: onStop)
-        let hosting = NSHostingView(rootView: panelView)
-        // Large transparent stage so the waveform can bloom past the visible box.
-        let width: CGFloat = FloatingPanelView.stageWidth
-        let height: CGFloat = FloatingPanelView.stageHeight
-        hosting.frame = NSRect(x: 0, y: 0, width: width, height: height)
-
-        // Position at bottom-center of the main screen
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let x = screenFrame.midX - width / 2
-        let y = screenFrame.minY + 40
-
+    func attach(to app: AppDelegate) {
+        self.app = app
         let panel = NSPanel(
-            contentRect: NSRect(x: x, y: y, width: width, height: height),
-            styleMask: [.nonactivatingPanel, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
+            contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
+            backing: .buffered, defer: false)
         panel.isFloatingPanel = true
         panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = false
-        panel.ignoresMouseEvents = false // Important so buttons are clickable!
-        panel.contentView = hosting
-
-        panel.orderFront(nil)
-
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.becomesKeyOnlyIfNeeded = true
+        let host = NSHostingView(rootView: DockWidget(app: app))
+        host.sizingOptions = []
+        panel.contentView = host
         self.panel = panel
-        self.hostingView = hosting
+        update()
     }
 
-    func hide() {
-        panel?.orderOut(nil)
-        panel = nil
-        hostingView = nil
-    }
-
-    func updateSize(height: CGFloat) {
-        // No-op for fixed size
-    }
-}
-
-// MARK: - Floating Panel View
-
-struct FloatingPanelView: View {
-    @Bindable var appState: AppState
-    var onCancel: () -> Void
-    var onStop: () -> Void
-
-    /// Dynamic accent color based on state
-    private var accentColor: Color {
-        switch appState.recordingState {
-        case .recording:
-            return appState.waveformAccent // follows the accent picked in Settings
-        case .transcribing, .enhancing:
-            return Color(red: 0.6, green: 0.4, blue: 0.9) // Purple
-        case .inserting:
-            return Color(red: 0.2, green: 0.85, blue: 0.4) // Green (success)
-        case .error:
-            return Color.red
-        case .idle:
-            return Color.gray
+    func update() {
+        guard let app, let panel else { return }
+        let state = app.appState
+        guard state.showDock || state.recordingState != .idle else {
+            panel.orderOut(nil)
+            return
         }
-    }
-
-    // The visible box stays the original small pill. The transparent window
-    // around it is larger only so the waveform can spill past the pill edges
-    // when you speak, nothing clips it.
-    static let stageWidth: CGFloat = 300
-    static let stageHeight: CGFloat = 150
-    private let pillWidth: CGFloat = 176
-    private let pillHeight: CGFloat = 46
-
-    /// 0...1 voice envelope while recording; drives pill growth alongside the waveform.
-    private var growth: CGFloat {
-        appState.isRecording ? CGFloat(min(max(appState.audioLevel, 0), 1)) : 0
-    }
-
-    var body: some View {
-        pill
-            .frame(maxWidth: .infinity, maxHeight: .infinity) // center pill in the transparent window
-            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: appState.recordingState)
-    }
-
-    private var pill: some View {
-        HStack(spacing: 8) {
-            Button(action: onCancel) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(.white.opacity(0.8))
-                    .frame(width: 28, height: 28)
-                    .background(Color.white.opacity(0.15))
-                    .clipShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .opacity(appState.recordingState == .recording ? 1 : 0)
-
-            Spacer(minLength: 0)
-
-            centerContent
-                .frame(maxWidth: .infinity, alignment: .center)
-
-            Spacer(minLength: 0)
-
-            Button(action: onStop) {
-                Image(systemName: "square.fill")
-                    .font(.system(size: 10))
-                    .foregroundColor(.white.opacity(0.8))
-                    .frame(width: 28, height: 28)
-                    .background(Color.white.opacity(0.15))
-                    .clipShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .opacity(appState.recordingState == .recording ? 1 : 0)
-        }
-        .padding(.horizontal, 8)
-        // Pill breathes with the voice: up to +64pt wide, +26pt tall on loud speech.
-        .frame(width: pillWidth + growth * 64, height: pillHeight + growth * 26)
-        .background(
-            Capsule()
-                .fill(Color.black.opacity(0.85))
-                .shadow(color: accentColor.opacity(0.3 + Double(growth) * 0.35), radius: 8 + growth * 10, x: 0, y: 4)
-        )
-        .overlay(
-            Capsule()
-                .stroke(
-                    accentColor.opacity(appState.isRecording ? 0.6 + Double(appState.audioLevel) * 0.4 : 0.3),
-                    lineWidth: appState.isRecording ? 1.5 + CGFloat(appState.audioLevel) * 1.5 : 1
-                )
-        )
-        .animation(.spring(response: 0.22, dampingFraction: 0.6), value: growth)
-    }
-
-    @ViewBuilder
-    private var centerContent: some View {
-        switch appState.recordingState {
-        case .recording:
-            // Sits inside the pill when quiet; spills out past the edges on loud
-            // speech because nothing here clips it.
-            ReactiveWaveform(
-                style: appState.waveformStyle,
-                audioLevel: appState.audioLevel,
-                color: appState.waveformAccent,
-                height: 26,
-                overflow: true,
-                overflowGain: 1.7
-            )
-            .allowsHitTesting(false)
-        case .transcribing, .enhancing:
-            HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(accentColor)
-                Text(appState.recordingState == .transcribing ? "Transcribing..." : "Enhancing...")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white.opacity(0.9))
-                    .lineLimit(1)
-            }
-        case .inserting:
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(accentColor)
-                Text("Inserted")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white)
-            }
-        case .error:
-            HStack(spacing: 4) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(accentColor)
-                Text("Error")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundColor(.white)
-            }
-        case .idle:
-            Text("Ready")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(.gray)
-        }
-    }
-}
-
-// MARK: - NSVisualEffectView wrapper
-struct VisualEffectView: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    let blendingMode: NSVisualEffectView.BlendingMode
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
+        let placement = RecorderPlacement.resolve(
+            center: state.recorderCenter, size: DockWidget.size(for: state),
+            expanded: state.recordingState == .idle && state.isDockExpanded,
+            screens: NSScreen.screens.map(\.visibleFrame))
+        state.dockOpensBelow = placement.opensBelow
+        panel.setFrame(placement.frame, display: true)
+        panel.orderFrontRegardless()
     }
 }

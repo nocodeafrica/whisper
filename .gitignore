@@ -4,5 +4,14 @@ build/
 DerivedData/
 *.xcuserstate
 
+# Local Apple distribution files and Xcode state
+*.p8
+*.p12
+*.keychain-db
+*.dmg
+xcuserdata/
+.env
+.env.*
+
 # macOS
 .DS_Store

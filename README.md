@@ -1,0 +1,35 @@
+# FlowVoice for Mac
+
+Dictate into a message, draft an email or follow a conversation as it turns into text. FlowVoice is a native Mac app that runs Whisper on Apple silicon.
+
+**[Download FlowVoice 3.1 for Mac](https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg)** · [Release notes and checksum](https://github.com/nocodeafrica/whisper/releases/tag/v3.1.0) · [Setup guide](SETUP.md)
+
+macOS 14 or later · Apple silicon (M1 or newer) · Developer ID signed and notarized by Apple
+
+![FlowVoice showing a live transcript with sample text and a timeline](site/assets/transcript.png)
+
+## Start talking
+
+1. Open the disk image, drag **FlowVoice** into **Applications** and launch it there. Quit any previous copy first.
+2. Allow **Microphone** for recording and **Accessibility** for global shortcuts and text insertion. If you used a development build, macOS may ask for these permissions again.
+3. Stay online for the first model download. Once **Ready to dictate** appears, hold **fn** in a text field, speak, then release to insert the result. You can change the keys in **Shortcuts**.
+4. For a longer conversation, click **Start dictation** on Home. Watch the live transcript and choose **Finish** to save it to History. FlowVoice records your selected microphone, so it can hear only what that microphone picks up.
+
+## Inside FlowVoice
+
+- **Live transcription** processes speech in short sections while you talk. Click the floating waveform to follow along. Drag the waveform or timer to move the recorder.
+- **Recovery** keeps unfinished work on this Mac. Choose **Finish** or **Retry** on Home, copy the words so far, or export the saved audio.
+- **History and Dictionary** let you find, edit and pin transcripts and correct frequently misheard names.
+- **Appearance** offers ten waveform styles and six colors.
+
+## Privacy
+
+Audio stays on your Mac. FlowVoice removes temporary recording files after saving the transcript or when you discard the recording. Saved text remains in local History until you delete it. Normal dictation needs no account or API key.
+
+Optional Claude text cleanup and voice edits send text to Anthropic if you supply an API key and use those features. Recordings of a minute or longer skip cleanup and spoken editing commands by default. See [setup and privacy details](SETUP.md).
+
+## Development
+
+Use Xcode and the pinned Swift packages. Run `swift test --disable-automatic-resolution -j 6` from this directory. See [local setup](SETUP.md) and [distribution](scripts/distribution/README.md).
+
+FlowVoice uses [WhisperKit](https://github.com/argmaxinc/WhisperKit) and [Geist](Sources/FlowVoice/Resources/Fonts/GEIST-OFL.txt). The download includes third-party notices.

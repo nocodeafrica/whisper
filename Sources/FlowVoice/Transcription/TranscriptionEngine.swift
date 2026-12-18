@@ -1,12 +1,23 @@
-import WhisperKit
 import Foundation
+import WhisperKit
 
-final class TranscriptionEngine {
+final class TranscriptionEngine: SpeechDecoder {
     private var whisperKit: WhisperKit?
     private var currentModelName: String?
 
     var isLoaded: Bool {
         whisperKit != nil
+    }
+
+    static func localFolder(for model: WhisperModel) -> URL? {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        let directory = documents.appending(
+            path: "huggingface/models/argmaxinc/whisperkit-coreml/openai_whisper-\(model.rawValue)")
+        let parts = ["AudioEncoder.mlmodelc", "MelSpectrogram.mlmodelc", "TextDecoder.mlmodelc", "config.json"]
+        return parts.allSatisfy { FileManager.default.fileExists(atPath: directory.appending(path: $0).path) }
+            ? directory : nil
     }
 
     func loadModel(_ model: WhisperModel) async throws {
@@ -24,8 +35,10 @@ final class TranscriptionEngine {
         NSLog("[FlowVoice] Starting WhisperKit init for model: \(modelName)...")
         let config = WhisperKitConfig(
             model: modelName,
-            verbose: true,
-            prewarm: true
+            modelFolder: Self.localFolder(for: model)?.path,
+            verbose: false,
+            prewarm: true,
+            load: true
         )
         NSLog("[FlowVoice] WhisperKit config created, calling WhisperKit(config)...")
         whisperKit = try await WhisperKit(config)
@@ -34,36 +47,47 @@ final class TranscriptionEngine {
     }
 
     func transcribe(audioSamples: [Float], language: String = "en") async throws -> String {
-        guard let whisperKit else {
-            throw TranscriptionError.modelNotLoaded
-        }
+        guard isLoaded else { throw TranscriptionError.modelNotLoaded }
 
         guard !audioSamples.isEmpty else {
             return ""
         }
 
+        return try await recognize(SpeechWindow(audioSamples, continuous: false), language: language).text
+    }
+
+    func recognize(_ window: SpeechWindow, language: String) async throws -> SpeechWindow.Decoded {
+        guard let whisperKit else { throw TranscriptionError.modelNotLoaded }
         let options = DecodingOptions(
             verbose: false,
             task: .transcribe,
-            language: language,
+            language: language == "auto" ? nil : language,
             temperatureFallbackCount: 3,
             sampleLength: 224,
             usePrefillPrompt: true,
+            detectLanguage: language == "auto",
             skipSpecialTokens: true,
+            wordTimestamps: window.continuous && whisperKit.textDecoder.supportsWordTimestamps,
             noSpeechThreshold: 0.6
         )
 
-        let results = try await whisperKit.transcribe(
-            audioArray: audioSamples,
+        var audio = window.samples
+        // WhisperKit otherwise skips input shorter than its one-second seek margin.
+        if !audio.isEmpty && audio.count <= SpeechWindow.rate {
+            audio.append(contentsOf: repeatElement(0, count: SpeechWindow.rate * 5 / 4 - audio.count))
+        }
+        let results: [TranscriptionResult] = try await whisperKit.transcribe(
+            audioArray: audio,
             decodeOptions: options
         )
 
-        let text = results
+        let text =
+            results
             .map(\.text)
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return text
+        return window.aligned(text: text, words: results.flatMap(\.segments).flatMap { $0.words ?? [] })
     }
 
     /// Download a model without keeping it active (for pre-downloading)

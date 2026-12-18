@@ -19,9 +19,7 @@ final class TranscriptionRecordTests: XCTestCase {
     }
 }
 
-// Note: HistoryStore's SwiftData CRUD/search are verified in the running app
-// (a live ModelContainer crashes on teardown under the SwiftPM `swift test`
-// host). The non-trivial ordering logic is pure and unit-tested here.
+// WorkspaceTests exercises the live SwiftData container with temporary data.
 final class HistoryOrderingTests: XCTestCase {
     private func record(_ text: String, date: TimeInterval, pinned: Bool = false) -> TranscriptionRecord {
         let r = TranscriptionRecord(text: text, date: Date(timeIntervalSince1970: date))

@@ -23,88 +23,39 @@ func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
     )
 }
 
-// Full-bleed artwork: macOS 26 masks the icon into its squircle automatically.
-// Background: deep indigo vertical gradient.
-let bgGradient = CGGradient(
+// macOS masks the full-bleed icon. Match the warm graphite recorder.
+let background = CGGradient(
     colorsSpace: colorSpace,
-    colors: [rgb(0x2E1A6E), rgb(0x150B33)] as CFArray,
-    locations: [0, 1]
-)!
-ctx.drawLinearGradient(
-    bgGradient,
-    start: CGPoint(x: size / 2, y: size),
-    end: CGPoint(x: size / 2, y: 0),
-    options: []
-)
-
-// Soft radial glow behind the waveform.
-let glow = CGGradient(
+    colors: [rgb(0x42342F), rgb(0x1B1919), rgb(0x111012)] as CFArray,
+    locations: [0, 0.64, 1])!
+ctx.drawLinearGradient(background, start: CGPoint(x: 240, y: size), end: CGPoint(x: 760, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+let light = CGGradient(
     colorsSpace: colorSpace,
-    colors: [rgb(0x7C5CFF, 0.55), rgb(0x7C5CFF, 0.0)] as CFArray,
-    locations: [0, 1]
-)!
-ctx.drawRadialGradient(
-    glow,
-    startCenter: CGPoint(x: size / 2, y: size / 2), startRadius: 0,
-    endCenter: CGPoint(x: size / 2, y: size / 2), endRadius: 430,
-    options: []
-)
-
-// Waveform bars: symmetric, rounded caps, vertical cyan-to-violet gradient per bar.
-let heights: [CGFloat] = [0.30, 0.52, 0.80, 1.00, 0.80, 0.52, 0.30]
-let maxBarHeight: CGFloat = 500
-let barWidth: CGFloat = 66
-let gap: CGFloat = 42
-let totalWidth = CGFloat(heights.count) * barWidth + CGFloat(heights.count - 1) * gap
-var x = (size - totalWidth) / 2
-let midY = size / 2
-
-let barGradient = CGGradient(
+    colors: [rgb(0xFD5321, 0.32), rgb(0xFA4D21, 0)] as CFArray, locations: [0, 1])!
+let center = CGPoint(x: size / 2, y: size / 2)
+ctx.drawRadialGradient(light, startCenter: center, startRadius: 0, endCenter: center, endRadius: 540, options: [])
+let signal = CGGradient(
     colorsSpace: colorSpace,
-    colors: [rgb(0x6EE7F9), rgb(0xB9A6FF)] as CFArray,
-    locations: [0, 1]
-)!
-
-for h in heights {
-    let barHeight = maxBarHeight * h
-    let rect = CGRect(x: x, y: midY - barHeight / 2, width: barWidth, height: barHeight)
-    let path = CGPath(roundedRect: rect, cornerWidth: barWidth / 2, cornerHeight: barWidth / 2, transform: nil)
-
-    // Glow pass
+    colors: [rgb(0xFF9D51), rgb(0xFF5B22), rgb(0xFC3613)] as CFArray,
+    locations: [0, 0.5, 1])!
+ctx.translateBy(x: 512, y: 512)
+ctx.concatenate(CGAffineTransform(a: 1, b: 0, c: 0.19, d: 1, tx: 0, ty: 0))
+for (index, height) in [CGFloat(126), 340, 594, 290, 126].enumerated() {
+    let x = CGFloat(index - 2) * 143
+    let rect = CGRect(x: x - 48, y: -height / 2 - 48, width: 96, height: height + 96)
+    let bar = CGPath(roundedRect: rect, cornerWidth: 48, cornerHeight: 48, transform: nil)
     ctx.saveGState()
-    ctx.addPath(path)
-    ctx.setShadow(offset: .zero, blur: 60, color: rgb(0x8B7CFF, 0.85))
-    ctx.setFillColor(rgb(0xFFFFFF))
+    ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 32, color: rgb(0xFF5216, 0.31))
+    ctx.addPath(bar)
+    ctx.setFillColor(rgb(0xFF5B22))
     ctx.fillPath()
     ctx.restoreGState()
-
-    // Gradient fill clipped to the bar
     ctx.saveGState()
-    ctx.addPath(path)
+    ctx.addPath(bar)
     ctx.clip()
-    ctx.drawLinearGradient(
-        barGradient,
-        start: CGPoint(x: x, y: rect.minY),
-        end: CGPoint(x: x, y: rect.maxY),
-        options: []
-    )
+    ctx.drawLinearGradient(signal, start: CGPoint(x: 0, y: 350), end: CGPoint(x: 0, y: -350), options: [])
     ctx.restoreGState()
-
-    x += barWidth + gap
 }
-
-// Subtle top sheen for depth.
-let sheen = CGGradient(
-    colorsSpace: colorSpace,
-    colors: [rgb(0xFFFFFF, 0.10), rgb(0xFFFFFF, 0.0)] as CFArray,
-    locations: [0, 1]
-)!
-ctx.drawLinearGradient(
-    sheen,
-    start: CGPoint(x: size / 2, y: size),
-    end: CGPoint(x: size / 2, y: size * 0.55),
-    options: []
-)
 
 let image = ctx.makeImage()!
 let rep = NSBitmapImageRep(cgImage: image)

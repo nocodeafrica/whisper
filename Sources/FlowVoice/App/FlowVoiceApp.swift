@@ -2,15 +2,30 @@ import SwiftUI
 
 @main
 struct FlowVoiceApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @NSApplicationDelegateAdaptor(AppDelegate.self) var app
 
     var body: some Scene {
-        // Menu bar only app — no main window.
-        // Settings are opened via the menu bar dropdown → AppDelegate.openSettings()
-        // We use a minimal Settings scene to satisfy SwiftUI's requirement for at least one scene.
-        Settings {
-            EmptyView()
-                .frame(width: 0, height: 0)
-        }
+        Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button("Settings…") { app.open(.settings) }.keyboardShortcut(",")
+                }
+                CommandGroup(replacing: .newItem) {
+                    Button("Show FlowVoice") { app.open(.home) }.keyboardShortcut("1")
+                    Button("History") { app.open(.history) }.keyboardShortcut("2")
+                    Button("Dictionary") { app.open(.dictionary) }.keyboardShortcut("3")
+                    Button("Search FlowVoice…") { app.search() }.keyboardShortcut("k")
+                }
+                CommandMenu("Dictation") {
+                    Button("Start or finish dictation") {
+                        if app.appState.isRecording { app.finishRecording() } else { app.startDictation() }
+                    }
+                    Button(app.appState.protectDraft ? "Keep draft" : "Cancel recording") { app.cancelRecording() }
+                    Divider()
+                    Button("Voice commands") { app.open(.commands) }
+                    Button("Appearance") { app.open(.appearance) }
+                    Button("Shortcuts") { app.open(.shortcuts) }
+                }
+            }
     }
 }

@@ -2,7 +2,7 @@ import Foundation
 
 @MainActor
 enum HistoryMigrator {
-    static let legacyKey = "FlowVoice_TranscriptionHistory"
+    nonisolated static let legacyKey = "FlowVoice_TranscriptionHistory"
 
     struct LegacyRecord: Codable {
         let id: UUID
@@ -39,6 +39,6 @@ enum HistoryMigrator {
                 appName: nil
             )
         }
-        defaults.removeObject(forKey: legacyKey)
+        if !store.saveFailed { defaults.removeObject(forKey: legacyKey) }
     }
 }

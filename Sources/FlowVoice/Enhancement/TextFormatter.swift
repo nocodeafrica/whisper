@@ -54,15 +54,12 @@ final class TextFormatter {
                 let before = result[result.startIndex..<range.lowerBound]
                     .trimmingCharacters(in: .whitespaces)
 
-                // Find the last sentence boundary before the command
-                if let lastPeriod = before.lastIndex(where: { ".!?".contains($0) }) {
-                    let keepIndex = before.index(after: lastPeriod)
-                    let after = result[range.upperBound...]
-                    result = String(before[before.startIndex..<keepIndex]) + String(after)
-                } else {
-                    // No sentence boundary found - remove everything before the command
-                    result = String(result[range.upperBound...])
-                }
+                // Whisper often inserts a full stop just before and after the command.
+                // Skip trailing punctuation before looking for the preceding thought.
+                let thought = before.trimmingCharacters(in: CharacterSet(charactersIn: ".!? ").union(.whitespacesAndNewlines))
+                let keep = thought.lastIndex(where: { ".!?".contains($0) }).map { String(thought[...$0]) } ?? ""
+                let after = result[range.upperBound...].drop(while: { ".,!?".contains($0) || $0.isWhitespace })
+                result = keep.isEmpty ? String(after) : keep + " " + after
             }
         }
 
@@ -113,13 +110,7 @@ final class TextFormatter {
             "begin new paragraph",
             "double enter",
         ]
-        for pattern in paragraphPatterns {
-            result = result.replacingOccurrences(
-                of: pattern,
-                with: "\n\n",
-                options: .caseInsensitive
-            )
-        }
+        result = replaceBreaks(paragraphPatterns, in: result, with: "\n\n")
 
         // Line break commands
         let linePatterns = [
@@ -137,15 +128,13 @@ final class TextFormatter {
             "enter",
             "press enter",
         ]
-        for pattern in linePatterns {
-            result = result.replacingOccurrences(
-                of: pattern,
-                with: "\n",
-                options: .caseInsensitive
-            )
-        }
+        return replaceBreaks(linePatterns, in: result, with: "\n")
+    }
 
-        return result
+    private func replaceBreaks(_ phrases: [String], in text: String, with separator: String) -> String {
+        let alternatives = phrases.sorted { $0.count > $1.count }.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|")
+        return text.replacingOccurrences(of: "\\b(?:\(alternatives))\\b", with: separator,
+                                        options: [.caseInsensitive, .regularExpression])
     }
 
     // MARK: - Punctuation Commands

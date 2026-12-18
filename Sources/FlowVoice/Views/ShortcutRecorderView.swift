@@ -1,5 +1,5 @@
-import SwiftUI
 import Cocoa
+import SwiftUI
 
 struct ShortcutRecorderView: View {
     @Binding var hotkey: CustomHotkey
@@ -97,11 +97,11 @@ struct ShortcutRecorderView: View {
                 .frame(maxWidth: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(hotkey == preset ? Color.blue.opacity(0.12) : Color.primary.opacity(0.04))
+                        .fill(hotkey == preset ? Flow.orange.opacity(0.12) : Color.primary.opacity(0.04))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6)
-                        .stroke(hotkey == preset ? Color.blue.opacity(0.3) : Color.clear, lineWidth: 1)
+                        .stroke(hotkey == preset ? Flow.orange.opacity(0.3) : Color.clear, lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
@@ -116,7 +116,7 @@ struct ShortcutRecorderView: View {
 
         // Monitor for regular key presses (modifier+key combos or standalone keys)
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
-            if event.keyCode == 53 { // Escape - cancel
+            if event.keyCode == 53 {  // Escape - cancel
                 cancelRecording()
                 return nil
             }
@@ -134,7 +134,7 @@ struct ShortcutRecorderView: View {
             hotkey = newHotkey
             onChange?(newHotkey)
             stopRecording()
-            return nil // consume the event
+            return nil  // consume the event
         }
 
         // Monitor for modifier-only presses
@@ -178,8 +178,14 @@ struct ShortcutRecorderView: View {
     }
 
     private func removeMonitors() {
-        if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
-        if let m = flagsMonitor { NSEvent.removeMonitor(m); flagsMonitor = nil }
+        if let m = keyMonitor {
+            NSEvent.removeMonitor(m)
+            keyMonitor = nil
+        }
+        if let m = flagsMonitor {
+            NSEvent.removeMonitor(m)
+            flagsMonitor = nil
+        }
     }
 
     // MARK: - Key Name Helpers
@@ -324,5 +330,100 @@ struct ShortcutRecorderView: View {
             return keyStr
         }
         return "\(modStr) + \(keyStr)"
+    }
+}
+
+struct ShortcutsView: FlowSurface {
+    let app: AppDelegate
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            FlowHeader(title: "Shortcuts") {
+                Button("Reset shortcuts", systemImage: "arrow.counterclockwise") {
+                    app.setKeys(hold: .default, tap: .leftControl)
+                }
+                .buttonStyle(FlowButton()).disabled(state.isRecording)
+            }
+            HStack(spacing: 16) {
+                largeKey(state.holdKey.keyLabel, color: Color(hex: "#464342"))
+                Image(systemName: "plus").foregroundStyle(.white.opacity(0.7))
+                largeKey("C", color: Flow.orange)
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("Speak an edit").heading(19)
+                    Text("Select text, hold \(state.holdKey.keyLabel) + C, then say how you want it changed.")
+                        .font(.flow(13.5)).foregroundStyle(.white.opacity(0.82))
+                    Button("See an example  →") {
+                        state.commandIndex = 4
+                        app.open(.commands)
+                    }
+                    .foregroundStyle(Color(hex: "#FF9D78")).font(.flow(13, .medium))
+                }.padding(.leading, 20)
+                Spacer()
+            }.padding(30).foregroundStyle(.white).background(Flow.coal, in: RoundedRectangle(cornerRadius: 17))
+            Text("Dictation").heading(17).padding(.top, 26)
+            PreferenceRow(title: "Push to talk", detail: "Hold to record and release to finish.") { shortcut(true) }
+            Divider()
+            PreferenceRow(title: "Hands-free recording", detail: "Press once to start and again to finish.") {
+                shortcut(false)
+            }
+            Divider()
+            PreferenceRow(title: "Voice command", detail: "Uses your push-to-talk key.") {
+                HStack {
+                    KeyCap(key: state.holdKey.keyLabel)
+                    KeyCap(key: "C")
+                }
+            }
+            Divider()
+            PreferenceRow(
+                title: "Stop without inserting",
+                detail: "Keeps a draft after ten seconds. Shorter dictations are discarded."
+            ) { KeyCap(key: "esc") }
+            if let note = state.holdKey.setupNote ?? state.tapKey.setupNote { FlowNote(text: note, icon: "keyboard") }
+        }
+    }
+    func shortcut(_ hold: Bool) -> some View {
+        Button {
+            state.sheet = .shortcut(hold: hold)
+        } label: {
+            HStack {
+                Text(hold ? state.holdKey.keyLabel : state.tapKey.keyLabel)
+                Image(systemName: "pencil")
+            }
+        }.buttonStyle(FlowButton()).disabled(state.isRecording)
+    }
+    func largeKey(_ name: String, color: Color) -> some View {
+        Text(name).font(.flow(18, .semibold)).lineLimit(2).padding(.horizontal, 14).frame(
+            minWidth: 62, maxWidth: 138, minHeight: 62
+        )
+        .fixedSize(horizontal: true, vertical: false)
+        .background(color.gradient, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.18)))
+        .shadow(color: .black.opacity(0.6), radius: 3, y: 5)
+    }
+}
+
+struct ShortcutSheet: FlowSurface {
+    let app: AppDelegate
+    let hold: Bool
+    @State private var draft = CustomHotkey.default
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        let collision = draft.conflicts(with: hold ? state.tapKey : state.holdKey)
+        VStack(alignment: .leading, spacing: 18) {
+            SheetTitle(title: hold ? "Push to talk" : "Hands-free recording")
+            ShortcutRecorderView(
+                hotkey: $draft, onStartRecording: { app.captureKeys(true) }, onStopRecording: { app.captureKeys(false) }
+            )
+            if collision { Text("That shortcut is already in use.").foregroundStyle(.red) }
+            HStack {
+                Button("Use Globe (fn)") { draft = .fnGlobe }
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(FlowButton())
+                Button("Save shortcut") {
+                    app.setKeys(hold: hold ? draft : state.holdKey, tap: hold ? state.tapKey : draft)
+                    dismiss()
+                }.buttonStyle(FlowButton(primary: true)).disabled(collision || state.isShortcutCapture)
+            }
+        }.frame(width: 420).onAppear { draft = hold ? state.holdKey : state.tapKey }
+            .onDisappear { app.captureKeys(false) }
     }
 }

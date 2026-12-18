@@ -15,7 +15,9 @@ let package = Package(
             dependencies: [
                 .product(name: "WhisperKit", package: "WhisperKit")
             ],
-            path: "Sources/FlowVoice"
+            path: "Sources/FlowVoice",
+            exclude: ["Resources/Info.plist", "Resources/FlowVoice.entitlements", "Resources/AppIcon.icns"],
+            resources: [.process("Resources/Fonts")]
         ),
         .testTarget(
             name: "FlowVoiceTests",

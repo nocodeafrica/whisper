@@ -3,6 +3,13 @@ import os.log
 
 final class HotkeyManager {
     // Callbacks (called on the main thread)
+    var onCancel: (() -> Void)?
+
+    func syncRecording(_ active: Bool, command: Bool = false) {
+        isRecording = active && !command
+        isCommandMode = active && command
+    }
+
     var onRecordingStart: (() -> Void)?
     var onRecordingStop: (() -> Void)?
     var onCommandModeStart: (() -> Void)?
@@ -21,6 +28,7 @@ final class HotkeyManager {
     private var togglePressTime: Date?
     private var isRecording = false
     private var isCommandMode = false
+    var commandIsHeld: Bool { isCommandMode && isPttDown }
 
     /// When true, the event tap ignores all events (used during shortcut recording)
     var isCapturing = false
@@ -145,6 +153,19 @@ final class HotkeyManager {
         let type = event.type
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
 
+        if isToggleDown && (type == .keyDown || (type == .flagsChanged && keyCode != toggleHotkey.keyCode)) {
+            togglePressTime = nil
+        }
+        if type == .keyDown && keyCode == 53 && (isRecording || isCommandMode) {
+            syncRecording(false)
+            DispatchQueue.main.async { [weak self] in self?.onCancel?() }
+            return true
+        }
+        // Our simulated Cmd+C must reach the editor without retriggering command mode.
+        if type == .keyDown && keyCode == 8 && event.flags.contains(.maskCommand) && isCommandMode {
+            return false
+        }
+
         // Check PTT hotkey
         if let consumed = handlePTT(event: event, type: type, keyCode: keyCode) {
             return consumed
@@ -157,7 +178,8 @@ final class HotkeyManager {
 
         // Command mode: PTT hotkey held + C key
         if type == .keyDown && isPttDown && keyCode == 8 {
-            if isRecording { stopRecording() }
+            // Switch modes without transcribing the brief lead-in to the chord.
+            isRecording = false
             if !isCommandMode { startCommandMode() }
             return true
         }

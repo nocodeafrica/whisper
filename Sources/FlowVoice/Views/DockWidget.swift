@@ -1,382 +1,113 @@
 import SwiftUI
-import Cocoa
 
-// MARK: - Dock Widget Controller
-
-@MainActor
-final class DockWidgetController {
-    private var panel: NSPanel?
-    private var hostingView: NSHostingView<DockWidgetView>?
-    private weak var appState: AppState?
-
-    private let collapsedWidth: CGFloat = 140
-    private let collapsedHeight: CGFloat = 40
-    private let expandedWidth: CGFloat = 340
-    private let expandedHeight: CGFloat = 420
-    private let bottomPadding: CGFloat = 12
-
-    func show(
-        appState: AppState,
-        onRecord: @escaping () -> Void,
-        onStop: @escaping () -> Void,
-        onCancel: @escaping () -> Void,
-        onRetry: @escaping (TranscriptionRecord) -> Void,
-        onDismiss: @escaping () -> Void
-    ) {
-        self.appState = appState
-        if panel != nil {
-            panel?.orderFront(nil)
-            return
-        }
-
-        let dockView = DockWidgetView(
-            appState: appState,
-            onRecord: onRecord,
-            onStop: onStop,
-            onCancel: onCancel,
-            onRetry: onRetry,
-            onToggleExpand: { [weak self] expanded in
-                self?.animateResize(expanded: expanded)
-            },
-            onDismiss: onDismiss
-        )
-        let hosting = NSHostingView(rootView: dockView)
-        hosting.frame = NSRect(x: 0, y: 0, width: collapsedWidth, height: collapsedHeight)
-
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let x = screenFrame.midX - collapsedWidth / 2
-        let y = screenFrame.minY + bottomPadding
-
-        let panel = NSPanel(
-            contentRect: NSRect(x: x, y: y, width: collapsedWidth, height: collapsedHeight),
-            styleMask: [.nonactivatingPanel, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = false
-        panel.ignoresMouseEvents = false
-        panel.contentView = hosting
-
-        panel.orderFront(nil)
-
-        self.panel = panel
-        self.hostingView = hosting
-    }
-
-    func hide() {
-        panel?.orderOut(nil)
-        panel = nil
-        hostingView = nil
-        appState?.isDockExpanded = false
-    }
-
-    /// Show or hide the panel without destroying it
-    func setVisible(_ visible: Bool) {
-        if visible {
-            panel?.orderFront(nil)
-        } else {
-            panel?.orderOut(nil)
-        }
-    }
-
-    private func animateResize(expanded: Bool) {
-        guard let panel else { return }
-
-        let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let targetWidth = expanded ? expandedWidth : collapsedWidth
-        let targetHeight = expanded ? expandedHeight : collapsedHeight
-        let x = screenFrame.midX - targetWidth / 2
-        let y = screenFrame.minY + bottomPadding
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.25
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            panel.animator().setFrame(
-                NSRect(x: x, y: y, width: targetWidth, height: targetHeight),
-                display: true
-            )
-        }
-    }
-
-    /// Expand programmatically (e.g. when transcription finishes)
-    func expand() {
-        guard let appState, !appState.isDockExpanded else { return }
-        appState.isDockExpanded = true
-        panel?.orderFront(nil)
-        animateResize(expanded: true)
-    }
-}
-
-// MARK: - Dock Widget View
-
-struct DockWidgetView: View {
-    @Bindable var appState: AppState
-    var onRecord: () -> Void
-    var onStop: () -> Void
-    var onCancel: () -> Void
-    var onRetry: (TranscriptionRecord) -> Void
-    var onToggleExpand: (Bool) -> Void
-    var onDismiss: () -> Void
-
-    @State private var copiedId: UUID?
-
-    private var accentColor: Color {
-        switch appState.recordingState {
-        case .recording:
-            return Color(red: 0.2, green: 0.85, blue: 0.4)
-        case .transcribing, .enhancing:
-            return Color(red: 0.6, green: 0.4, blue: 0.9)
-        case .inserting:
-            return Color(red: 0.2, green: 0.85, blue: 0.4)
-        case .error:
-            return Color.red
-        case .idle:
-            return Color(white: 0.45)
+struct DockWidget: FlowSurface {
+    let app: AppDelegate
+    static func size(for state: AppState) -> CGSize {
+        switch state.recordingState {
+        case .idle: return state.isDockExpanded ? CGSize(width: 362, height: 352) : CGSize(width: 173, height: 64)
+        case .recording: return CGSize(width: 272, height: 78)
+        case .error: return CGSize(width: 390, height: 80)
+        default: return CGSize(width: 262, height: 64)
         }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if appState.isDockExpanded {
-                expandedContent
+        VStack(spacing: 10) {
+            if state.isDockExpanded && state.recordingState == .idle && !state.dockOpensBelow {
+                DockHistoryCard(app: app)
             }
-            collapsedBar
+            Group {
+                switch state.recordingState {
+                case .idle: idle
+                case .recording: recording
+                case .transcribing, .enhancing, .inserting:
+                    HStack(spacing: 10) {
+                        if state.recordingState == .inserting {
+                            Image(systemName: "checkmark").foregroundStyle(Flow.green)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(state.statusMessage).lineLimit(1)
+                    }.padding(.horizontal, 18).frame(height: 44)
+                        .overlay(RecorderDrag(app: app) { app.open(.home) })
+                case .error:
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.circle").foregroundStyle(Flow.orange)
+                        Text(state.errorMessage).lineLimit(2).font(.flow(12))
+                        FlowIcon("xmark", "Dismiss", size: 12, dark: true, action: app.dismissError)
+                    }.padding(.horizontal, 14).frame(height: 55)
+                }
+            }
+            .background(
+                LinearGradient(
+                    colors: [Color(hex: "#2B292B"), Color(hex: "#121213")], startPoint: .topLeading,
+                    endPoint: .bottomTrailing), in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(
+                    state.isRecording ? state.waveformAccent.opacity(0.72) : .white.opacity(0.22), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.32), radius: 6, y: 3)
+            if state.isDockExpanded && state.recordingState == .idle && state.dockOpensBelow {
+                DockHistoryCard(app: app)
+            }
         }
-        .frame(
-            width: appState.isDockExpanded ? 340 : 140,
-            height: appState.isDockExpanded ? 420 : 40
-        )
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: appState.isDockExpanded)
-        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: appState.recordingState)
+        .font(.flow(13, .medium)).foregroundStyle(.white).buttonStyle(.plain)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .environment(\.colorScheme, .dark)
+        .contextMenu {
+            Button("Show FlowVoice") { app.open(.home) }
+            Button("Reset recorder position", action: app.recenterRecorder)
+            Button("Hide floating recorder") { app.showWidget(false) }
+        }
     }
 
-    // MARK: - Collapsed Bar (always visible at bottom)
-
-    private var collapsedBar: some View {
-        HStack(spacing: 6) {
-            if appState.recordingState == .recording {
-                // Cancel button
-                Button(action: onCancel) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.white.opacity(0.7))
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.12))
-                        .clipShape(Circle())
+    var idle: some View {
+        HStack(spacing: 7) {
+            HStack(spacing: 14) {
+                Image(systemName: "mic").font(.system(size: 16, weight: .medium))
+                HStack(spacing: 2.5) {
+                    ForEach(Array([5, 11, 17, 8, 13, 21, 12, 6, 14, 18, 9, 5].enumerated()), id: \.offset) {
+                        _, height in
+                        Capsule().fill(state.waveformAccent).frame(width: 2.4, height: CGFloat(height))
+                    }
                 }
-                .buttonStyle(.plain)
+            }.frame(height: 40).contentShape(Rectangle())
+                .overlay(RecorderDrag(app: app, click: app.startDictation))
+                .help("Click to dictate or drag to move")
+                .accessibilityElement(children: .ignore).accessibilityLabel("Start dictation")
+                .accessibilityAddTraits(.isButton).accessibilityAction { app.startDictation() }
+            FlowIcon(state.isDockExpanded ? "chevron.down" : "chevron.up", "Recent dictations", size: 12, dark: true) {
+                app.expandDock(!state.isDockExpanded)
+            }
+        }.padding(.leading, 17).padding(.trailing, 6).frame(height: 44)
+    }
 
-                Spacer(minLength: 0)
-
-                // Audio visualizer
+    var recording: some View {
+        HStack(spacing: 9) {
+            FlowIcon(
+                state.protectDraft ? "tray.and.arrow.down" : "xmark",
+                state.protectDraft ? "Keep draft" : "Cancel recording", size: 13, dark: true,
+                action: app.cancelRecording)
+            if state.dictationMode == .command {
+                Image(systemName: "wand.and.stars").foregroundStyle(state.waveformAccent)
+            }
+            HStack(spacing: 9) {
                 ReactiveWaveform(
-                    style: appState.waveformStyle,
-                    audioLevel: appState.audioLevel,
-                    color: appState.waveformAccent,
-                    height: 20
-                )
-
-                Spacer(minLength: 0)
-
-                // Stop button
-                Button(action: onStop) {
-                    Image(systemName: "square.fill")
-                        .font(.system(size: 9))
-                        .foregroundColor(.white.opacity(0.7))
-                        .frame(width: 24, height: 24)
-                        .background(Color.white.opacity(0.12))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-            } else if appState.isProcessing {
-                // Processing state
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(accentColor)
-                    Text(processingLabel)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.9))
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity)
-            } else {
-                // Idle state - mic button + expand + dismiss
-                Button(action: onRecord) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "mic.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(appState.isModelLoaded ? .white : .white.opacity(0.4))
-                        Text("Record")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(appState.isModelLoaded ? .white.opacity(0.9) : .white.opacity(0.4))
-                    }
-                }
-                .buttonStyle(.plain)
-                .disabled(!appState.isModelLoaded)
-
-                Spacer(minLength: 0)
-
-                // History badge + expand toggle
-                Button {
-                    appState.isDockExpanded.toggle()
-                    onToggleExpand(appState.isDockExpanded)
-                } label: {
-                    HStack(spacing: 3) {
-                        if appState.historyCount > 0 {
-                            Text("\(appState.historyCount)")
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .foregroundColor(.white.opacity(0.6))
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(Color.white.opacity(0.1))
-                                .clipShape(Capsule())
-                        }
-                        Image(systemName: appState.isDockExpanded ? "chevron.down" : "chevron.up")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(.white.opacity(0.5))
-                    }
-                }
-                .buttonStyle(.plain)
-
-                // Dismiss button
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundColor(.white.opacity(0.3))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(width: appState.isDockExpanded ? 340 : 140, height: 40)
-        .background(
-            Capsule()
-                .fill(Color.black.opacity(0.88))
-                .shadow(color: accentColor.opacity(0.25), radius: 8, x: 0, y: 2)
-        )
-        .overlay(
-            Capsule()
-                .stroke(
-                    accentColor.opacity(appState.isRecording ? 0.6 + Double(appState.audioLevel) * 0.4 : 0.2),
-                    lineWidth: appState.isRecording ? 1.5 + CGFloat(appState.audioLevel) * 1.5 : 0.5
-                )
-        )
-    }
-
-    private var processingLabel: String {
-        switch appState.recordingState {
-        case .transcribing: return "Transcribing..."
-        case .enhancing: return "Enhancing..."
-        case .inserting: return "Inserted!"
-        default: return ""
-        }
-    }
-
-    // MARK: - Expanded Content (history panel)
-
-    private var expandedContent: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack {
-                Text("Recent Transcriptions")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.white.opacity(0.9))
-
-                Spacer()
-
-                if appState.historyCount > 0 {
-                    Button {
-                        appState.clearHistory()
-                    } label: {
-                        Text("Clear All")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(.white.opacity(0.4))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                // Close expanded panel
-                Button {
-                    appState.isDockExpanded = false
-                    onToggleExpand(false)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.white.opacity(0.4))
-                        .frame(width: 20, height: 20)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
-
-            // History list
-            if appState.recentHistory.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "text.bubble")
-                        .font(.system(size: 24))
-                        .foregroundColor(.white.opacity(0.15))
-                    Text("No transcriptions yet")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white.opacity(0.3))
-                    Text("Press Record or use your hotkey")
-                        .font(.system(size: 10))
-                        .foregroundColor(.white.opacity(0.2))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    VStack(spacing: 4) {
-                        ForEach(appState.recentHistory) { record in
-                            DockHistoryCard(
-                                record: record,
-                                accent: accentColor,
-                                isCopied: copiedId == record.id,
-                                onCopy: { copyRecord(record) },
-                                onRetry: { onRetry(record) }
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
-                }
-            }
-        }
-        .frame(width: 340, height: 380)
-        .background(
-            RoundedRectangle(cornerRadius: 16)
-                .fill(Color.black.opacity(0.88))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
-        )
-        .padding(.bottom, 4)
-    }
-
-    // MARK: - History Item
-
-    private func copyRecord(_ record: TranscriptionRecord) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(record.text, forType: .string)
-        copiedId = record.id
-        let thisId = record.id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            if copiedId == thisId {
-                copiedId = nil
-            }
-        }
+                    style: state.waveformStyle, audioLevel: state.audioLevel, color: state.waveformAccent,
+                    height: 34, overflow: true, overflowGain: 0.58
+                ).frame(
+                    width: state.dictationMode == .command
+                        ? 66 : state.capturedSamples >= 3600 * SpeechWindow.rate ? 78 : 97)
+                if let start = state.recordingStartTime { RecordTimer(start: start) }
+            }.frame(height: 42).overlay(RecorderDrag(app: app) { app.open(.home) }).help(
+                "Click for the live transcript or drag to move")
+            Button(action: app.finishRecording) {
+                Image(systemName: "stop.fill").font(.system(size: 11)).frame(width: 28, height: 28)
+                    .background(Flow.orange, in: Circle())
+            }.help("Finish dictation").accessibilityLabel("Finish dictation")
+        }.padding(.horizontal, 10).frame(height: 47)
+            .scaleEffect(1 + CGFloat(state.audioLevel) * 0.026)
     }
 }

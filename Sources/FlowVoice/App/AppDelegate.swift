@@ -1,7 +1,8 @@
-import Cocoa
-import SwiftUI
 import AVFoundation
+import Cocoa
 import SwiftData
+import SwiftUI
+import UniformTypeIdentifiers
 import os.log
 
 /// File-based logger for debugging (NSLog is invisible when launched from Finder)
@@ -19,7 +20,8 @@ enum FlowLog {
         let line = "[\(timestamp)] \(message)\n"
         NSLog("[FlowVoice] %@", message)
         if let data = line.data(using: .utf8),
-           let handle = try? FileHandle(forWritingTo: logFile) {
+            let handle = try? FileHandle(forWritingTo: logFile)
+        {
             handle.seekToEndOfFile()
             handle.write(data)
             handle.closeFile()
@@ -28,14 +30,15 @@ enum FlowLog {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Core state
-    let appState = AppState()
+    let appState: AppState
     let modelManager = ModelManager()
-    let personalDictionary = PersonalDictionary()
+    let personalDictionary: PersonalDictionary
 
     // Engines
-    private let audioEngine = AudioEngine()
+    private let audioEngine: RecordingInput
+    private let liveDecoder: SpeechDecoder
     private let transcriptionEngine = TranscriptionEngine()
     private let textInserter = TextInserter()
     private let contextDetector = ContextDetector()
@@ -44,788 +47,683 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let textFormatter = TextFormatter()
     private let claudeClient = ClaudeAPIClient()
 
-    // UI
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
-    private let floatingPanel = FloatingPanelController()
     private let dockWidget = DockWidgetController()
-    private var settingsWindow: NSWindow?
-    private var historyWindow: NSWindow?
-
-    // History persistence
-    private var modelContainer: ModelContainer?
-
-    // State for command mode
-    private var selectedTextBeforeCommand: String?
+    private var window: NSWindow?
+    private var recordingTarget: NSRunningApplication?
+    private var selectedText: String?
+    private let journal: RecordingJournal
+    private var capture: RecordingAudio?
+    private var captureMonitor: Task<Void, Never>?
     private var streamingTask: Task<Void, Never>?
+    private var feedbackTask: Task<Void, Never>?
+    private var noticeTask: Task<Void, Never>?
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        FlowLog.log("App launching...")
-        setupHistoryStore()
-        setupClaudeClient()
-        setupMenuBar()
-        setupHotkeys()
-        setupAudioLevelCallback()
-        setupDockWidget()
-
-        Task {
-            // Request microphone permission upfront
-            let micGranted = await AudioEngine.requestMicrophonePermission()
-            NSLog("[FlowVoice] Microphone permission: \(micGranted)")
-            if !micGranted {
-                showAlert(
-                    title: "Microphone Access Required",
-                    message: "FlowVoice needs microphone access to transcribe your speech.\n\nPlease go to:\nSystem Settings → Privacy & Security → Microphone\nand enable FlowVoice.",
-                    showSettingsButton: true
-                )
-            }
-
-            await loadSelectedModel()
-        }
-
-        // Check if accessibility permission (event tap) failed
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            if self?.hotkeyManager.eventTap == nil {
-                NSLog("[FlowVoice] Event tap FAILED - no accessibility permission")
-                self?.showAlert(
-                    title: "Accessibility Access Required",
-                    message: "FlowVoice needs Accessibility access to detect keyboard shortcuts.\n\nPlease go to:\nSystem Settings → Privacy & Security → Accessibility\nand enable FlowVoice.\n\nAfter granting access, restart FlowVoice.",
-                    showSettingsButton: true
-                )
-            } else {
-                NSLog("[FlowVoice] Event tap OK - hotkeys active")
-                let hotkey = SettingsManager.shared.customHotkey
-                NSLog("[FlowVoice] Trigger key: \(hotkey.displayName) (keyCode=\(hotkey.keyCode), modifierOnly=\(hotkey.isModifierOnly))")
-            }
-        }
-
-        // Open settings on first launch so user can configure API key
-        if SettingsManager.shared.claudeAPIKey.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                self?.openSettings()
-            }
-        }
+    override convenience init() {
+        self.init(dictionary: PersonalDictionary())
     }
 
-    private func showAlert(title: String, message: String, showSettingsButton: Bool = false) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = message
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "OK")
-        if showSettingsButton {
-            alert.addButton(withTitle: "Open System Settings")
+    init(
+        dictionary: PersonalDictionary, settings: SettingsManager = .shared,
+        journal: RecordingJournal = RecordingJournal(),
+        input: RecordingInput = AudioEngine(), decoder: SpeechDecoder? = nil
+    ) {
+        self.audioEngine = input
+        self.liveDecoder = decoder ?? transcriptionEngine
+        self.journal = journal
+        appState = AppState(settings: settings)
+        personalDictionary = dictionary
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Flow.registerFont()
+        FlowLog.log("FlowVoice starting")
+        FlowLog.log("Geist available: \(NSFont(name: "Geist-Regular", size: 14) != nil)")
+        do {
+            let container = try ModelContainer(for: TranscriptionRecord.self)
+            let store = HistoryStore(context: container.mainContext)
+            HistoryMigrator.migrateIfNeeded(store: store)
+            appState.attachStore(store)
+        } catch {
+            FlowLog.log("History store unavailable: \(error.localizedDescription)")
         }
-        let response = alert.runModal()
-        if showSettingsButton && response == .alertSecondButtonReturn {
-            NSWorkspace.shared.open(
-                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-            )
+        refreshDrafts()
+        setupMenuBar()
+        setupHotkeys()
+        refreshMicrophones()
+        audioEngine.onAudioLevel = { [weak self] level in
+            guard let self, self.appState.isRecording else { return }
+            self.appState.audioLevel = level
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(trackFocus(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        remember(NSWorkspace.shared.frontmostApplication)
+        dockWidget.attach(to: self)
+        changeModel(to: SettingsManager.shared.selectedModel)
+        open(.home)
+        FlowLog.log("Workspace visible: \(window?.isVisible == true), history ready: \(appState.historyStore != nil)")
+        Task {
+            let authorized = await AudioEngine.requestMicrophonePermission()
+            FlowLog.log("Microphone authorized: \(authorized)")
+            if !authorized {
+                notify("Enable microphone access in Settings to record.")
+            } else if !AXIsProcessTrusted() {
+                notify("Enable Accessibility in Settings for hotkeys and insertion.")
+            }
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         hotkeyManager.stop()
         streamingTask?.cancel()
+        captureMonitor?.cancel()
+        if audioEngine.isRunning || capture != nil { _ = audioEngine.stopRecording() }
+        capture?.finish()
+        capture?.flush()
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
-    // MARK: - Setup
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        open(appState.page)
+        return true
+    }
 
-    private func setupClaudeClient() {
-        claudeClient.apiKey = SettingsManager.shared.claudeAPIKey
+    func applicationDidChangeScreenParameters(_ notification: Notification) { dockWidget.update() }
+    func applicationDidBecomeActive(_ notification: Notification) { refreshMicrophones() }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        appState.homeVisible = window?.occlusionState.contains(.visible) == true
+    }
+
+    func open(_ page: FlowPage) {
+        closePopover()
+        expandDock(false)
+        appState.sheet = nil
+        appState.page = page
+        if window == nil {
+            let view = WorkspaceView(app: self)
+            let host = NSHostingController(rootView: view)
+            host.sizingOptions = []
+            let bounds = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let rect = NSRect(x: 0, y: 0, width: min(1120, bounds.width - 52), height: min(748, bounds.height - 104))
+            let panel = NSWindow(
+                contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered, defer: false)
+            panel.title = "FlowVoice"
+            panel.titleVisibility = .hidden
+            panel.titlebarAppearsTransparent = true
+            panel.isMovableByWindowBackground = true
+            panel.isReleasedWhenClosed = false
+            panel.appearance = NSAppearance(named: .aqua)
+            panel.backgroundColor = NSColor(Flow.paper)
+            panel.contentViewController = host
+            panel.contentMinSize = NSSize(width: 778, height: 560)
+            panel.setContentSize(rect.size)
+            panel.center()
+            panel.setFrameAutosaveName("FlowVoiceWorkspace")
+            window = panel
+            panel.delegate = self
+        }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        window?.makeKeyAndOrderFront(nil)
+        appState.homeVisible = window?.isVisible == true
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func settings(_ tab: SettingsTab) {
+        appState.settingsTab = tab
+        open(.settings)
+    }
+
+    func search() {
+        guard !appState.isShortcutCapture else { return }
+        open(appState.page)
+        appState.sheet = .search
+    }
+
+    func edit(_ record: TranscriptionRecord) {
+        open(.history)
+        appState.sheet = .record(record)
+    }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        if NSPasteboard.general.setString(text, forType: .string) { notify("Copied to clipboard") }
+    }
+
+    func notify(_ text: String) {
+        noticeTask?.cancel()
+        appState.notice = text
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { self?.appState.notice = nil }
+        }
+    }
+
+    @objc private func trackFocus(_ note: Notification) {
+        remember(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+
+    private func remember(_ application: NSRunningApplication?) {
+        if let application, application.activationPolicy == .regular,
+            application.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        {
+            appState.previousApplication = application
+        }
+    }
+
+    var insertTarget: NSRunningApplication? {
+        guard let previous = appState.previousApplication, !previous.isTerminated else { return nil }
+        return previous
+    }
+
+    func reinsert(_ value: String, into target: NSRunningApplication) {
+        guard !target.isTerminated, AXIsProcessTrusted() else {
+            notify("Check Accessibility access or copy the text instead.")
+            return
+        }
+        appState.sheet = nil
+        Task {
+            try? await Task.sleep(for: .milliseconds(180))
+            _ = target.activate()
+            for _ in 0..<15 {
+                try? await Task.sleep(for: .milliseconds(40))
+                if target.isActive {
+                    textInserter.insertText(value, into: target)
+                    return
+                }
+            }
+            notify("Couldn’t focus the destination. Your text is still in History.")
+        }
+    }
+
+    func refreshMicrophones() {
+        appState.microphones = Microphone.inputs()
+        if !appState.microphoneUID.isEmpty && !appState.microphones.contains(where: { $0.id == appState.microphoneUID })
+        {
+            appState.microphoneUID = ""
+            notify("Selected microphone disconnected. Using the system default.")
+        }
+    }
+
+    func saveRecorderFrame(_ frame: NSRect) {
+        appState.recorderCenter = RecorderPlacement.anchor(
+            frame: frame,
+            expanded: appState.isDockExpanded && appState.recordingState == .idle, opensBelow: appState.dockOpensBelow)
+        dockWidget.update()
+    }
+    func recenterRecorder() {
+        appState.recorderCenter = nil
+        dockWidget.update()
+    }
+    func expandDock(_ expanded: Bool) {
+        appState.isDockExpanded = expanded
+        dockWidget.update()
+    }
+    func showWidget(_ visible: Bool) {
+        appState.showDock = visible
+        expandDock(false)
     }
 
     private func setupMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-
         if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "FlowVoice")
+            let renderer = ImageRenderer(content: FlowMark(size: 19).foregroundStyle(.black))
+            renderer.scale = 2
+            button.image =
+                renderer.nsImage ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: "FlowVoice")
+            button.image?.isTemplate = true
+            button.setAccessibilityLabel("FlowVoice")
             button.action = #selector(togglePopover)
             button.target = self
         }
-
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentSize = NSSize(width: 260, height: 350)
-        popover.contentViewController = makeMenuBarHostingController()
-        self.popover = popover
+        popover = NSPopover()
+        popover?.behavior = .transient
     }
 
-    private func setupAudioLevelCallback() {
-        audioEngine.onAudioLevel = { [weak self] level in
-            // Already dispatched to main thread by AudioEngine
-            self?.appState.audioLevel = level
+    @objc private func togglePopover() {
+        guard let button = statusItem?.button, let popover else { return }
+        if popover.isShown {
+            closePopover()
+            return
         }
+        let host = NSHostingController(rootView: MenuBarView(app: self))
+        popover.contentViewController = host
+        popover.contentSize = host.view.fittingSize
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
     }
-
-    private func setupDockWidget() {
-        dockWidget.show(
-            appState: appState,
-            onRecord: { [weak self] in
-                self?.startDictation()
-            },
-            onStop: { [weak self] in
-                self?.stopDictation()
-            },
-            onCancel: { [weak self] in
-                self?.cancelDictation()
-            },
-            onRetry: { [weak self] record in
-                // For retry: start a new recording (we don't store raw audio)
-                self?.startDictation()
-            },
-            onDismiss: { [weak self] in
-                self?.dockWidget.setVisible(false)
-            }
-        )
-    }
-
-    private func makeMenuBarHostingController() -> NSHostingController<MenuBarView> {
-        NSHostingController(
-            rootView: MenuBarView(
-                appState: appState,
-                modelManager: modelManager,
-                onOpenSettings: { [weak self] in
-                    self?.popover?.performClose(nil)
-                    self?.openSettings()
-                },
-                onModelChange: { [weak self] model in
-                    self?.changeModel(to: model)
-                },
-                onModelDownload: { [weak self] model in
-                    self?.downloadModel(model)
-                },
-                onOpenHistory: { [weak self] in
-                    self?.popover?.performClose(nil)
-                    self?.openHistory()
-                },
-                onQuit: {
-                    NSApplication.shared.terminate(nil)
-                }
-            )
-        )
-    }
+    func closePopover() { popover?.performClose(nil) }
 
     private func setupHotkeys() {
-        hotkeyManager.setPTTHotkey(SettingsManager.shared.customHotkey)
-        hotkeyManager.setToggleHotkey(SettingsManager.shared.toggleHotkey)
-
-        hotkeyManager.onRecordingStart = { [weak self] in
-            NSLog("[FlowVoice] Hotkey triggered -> startDictation")
-            self?.startDictation()
-        }
-
-        hotkeyManager.onRecordingStop = { [weak self] in
-            NSLog("[FlowVoice] Hotkey released -> stopDictation")
-            self?.stopDictation()
-        }
-
-        hotkeyManager.onCommandModeStart = { [weak self] in
-            NSLog("[FlowVoice] Command mode triggered")
-            self?.startCommandMode()
-        }
-
-        hotkeyManager.onCommandModeStop = { [weak self] in
-            NSLog("[FlowVoice] Command mode released")
-            self?.stopCommandMode()
-        }
-
+        hotkeyManager.setPTTHotkey(appState.holdKey)
+        hotkeyManager.setToggleHotkey(appState.tapKey)
+        hotkeyManager.onRecordingStart = { [weak self] in self?.startDictation() }
+        hotkeyManager.onRecordingStop = { [weak self] in self?.finishRecording() }
+        hotkeyManager.onCancel = { [weak self] in self?.cancelRecording() }
+        hotkeyManager.onCommandModeStart = { [weak self] in self?.startCommandMode() }
+        hotkeyManager.onCommandModeStop = { [weak self] in self?.finishRecording() }
         hotkeyManager.start()
     }
-
-    // MARK: - Menu Bar Icon
-
-    private func updateMenuBarIcon(recording: Bool) {
-        if let button = statusItem?.button {
-            let name = recording ? "waveform.circle.fill" : "waveform.circle"
-            button.image = NSImage(systemSymbolName: name, accessibilityDescription: "FlowVoice")
-            if recording {
-                button.contentTintColor = .systemRed
-            } else {
-                button.contentTintColor = nil
-            }
-        }
+    func captureKeys(_ active: Bool) {
+        appState.isShortcutCapture = active
+        active ? hotkeyManager.pause() : hotkeyManager.resume()
     }
-
-    // MARK: - Model Loading
-
-    func loadSelectedModel() async {
-        let model = SettingsManager.shared.selectedModel
-        appState.selectedModel = model
-        appState.isModelLoaded = false
-        appState.isModelDownloading = true
-        appState.statusMessage = "Loading \(model.displayName)..."
-        NSLog("[FlowVoice] Loading model: \(model.rawValue)...")
-
-        // Run heavy WhisperKit initialization off the main actor to avoid deadlocks
-        let engine = self.transcriptionEngine
-        do {
-            try await Task.detached {
-                try await engine.loadModel(model)
-            }.value
-            appState.isModelLoaded = true
-            appState.statusMessage = "Ready"
-            modelManager.markModelDownloaded(model)
-            NSLog("[FlowVoice] Model loaded successfully: \(model.rawValue)")
-        } catch {
-            appState.statusMessage = "Model load failed: \(error.localizedDescription)"
-            NSLog("[FlowVoice] Failed to load model: \(error)")
-        }
-
-        appState.isModelDownloading = false
+    func setKeys(hold: CustomHotkey, tap: CustomHotkey) {
+        guard !hold.conflicts(with: tap), !appState.isRecording else { return }
+        appState.holdKey = hold
+        appState.tapKey = tap
+        SettingsManager.shared.customHotkey = hold
+        SettingsManager.shared.toggleHotkey = tap
+        hotkeyManager.setPTTHotkey(hold)
+        hotkeyManager.setToggleHotkey(tap)
     }
 
     func changeModel(to model: WhisperModel) {
-        SettingsManager.shared.selectedModel = model
+        guard !appState.isModelDownloading, appState.recordingState == .idle else { return }
+        appState.selectedModel = model
+        appState.isModelLoaded = false
+        appState.isModelDownloading = true
+        appState.modelError = nil
+        appState.statusMessage = "Loading Whisper \(model.title)…"
+        let previous = streamingTask
         Task {
-            await loadSelectedModel()
-        }
-    }
-
-    func downloadModel(_ model: WhisperModel) {
-        Task {
+            await previous?.value
+            let engine = transcriptionEngine
             do {
-                try await modelManager.downloadModel(model)
-                NSLog("[FlowVoice] Model downloaded: \(model.rawValue)")
-                // Auto-load the downloaded model
-                await loadSelectedModel()
+                try await Task.detached { try await engine.loadModel(model) }.value
+                appState.isModelLoaded = true
+                appState.statusMessage = "Ready"
+                SettingsManager.shared.selectedModel = model
+                modelManager.markModelDownloaded(model)
+                FlowLog.log("Whisper \(model.rawValue) ready")
             } catch {
-                NSLog("[FlowVoice] Download failed for \(model.rawValue): \(error)")
-                appState.statusMessage = "Download failed: \(error.localizedDescription)"
+                appState.modelError = error.localizedDescription
+                appState.statusMessage = "Model unavailable"
+                FlowLog.log("Model load failed: \(error.localizedDescription)")
             }
+            appState.isModelDownloading = false
         }
     }
 
-    // MARK: - Dictation Flow
-
-    private func startDictation() {
-        // Allow retry from error state, and also reset stuck processing states
-        switch appState.recordingState {
-        case .idle, .error:
-            break // OK to proceed
-        case .transcribing, .enhancing, .inserting:
-            // If stuck in a processing state (e.g. from a previous failed attempt), reset
-            NSLog("[FlowVoice] startDictation: resetting stuck state \(appState.recordingState)")
-            appState.reset()
-        case .recording:
-            NSLog("[FlowVoice] startDictation skipped: already recording")
-            return
-        }
-
-        // If model isn't loaded yet but is downloading, still start recording.
-        // We'll capture audio now and transcribe once the model is ready.
-        if !appState.isModelLoaded && !appState.isModelDownloading {
-            NSLog("[FlowVoice] startDictation skipped: no model available")
-            appState.statusMessage = "No model loaded. Open Settings to select one."
-            appState.recordingState = .error
-            appState.errorMessage = appState.statusMessage
-            dockWidget.setVisible(false)
-            floatingPanel.show(
-                appState: appState,
-                onCancel: { [weak self] in
-                    self?.appState.reset()
-                    self?.floatingPanel.hide()
-                    self?.dockWidget.setVisible(true)
-                },
-                onStop: { [weak self] in
-                    self?.appState.reset()
-                    self?.floatingPanel.hide()
-                    self?.dockWidget.setVisible(true)
-                }
-            )
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                appState.reset()
-                floatingPanel.hide()
-                dockWidget.setVisible(true)
-            }
-            return
-        }
-
-        appState.dictationMode = .dictation
-        appState.recordingState = .recording
-        appState.currentTranscript = ""
-        appState.enhancedText = ""
-        appState.errorMessage = ""
-        appState.recordingStartTime = Date()
-
-        updateMenuBarIcon(recording: true)
-        dockWidget.setVisible(false)
-        floatingPanel.show(
-            appState: appState,
-            onCancel: { [weak self] in self?.cancelDictation() },
-            onStop: { [weak self] in self?.stopDictation() }
-        )
-
-        do {
-            try audioEngine.startRecording()
-            if appState.isModelLoaded {
-                appState.statusMessage = "Listening..."
-            } else {
-                appState.statusMessage = "Listening... (model loading)"
-            }
-            NSLog("[FlowVoice] Recording started, mic active (model loaded: \(appState.isModelLoaded))")
-            if appState.isModelLoaded {
-                startStreamingPreview()
-            }
-        } catch {
-            appState.recordingState = .error
-            appState.errorMessage = error.localizedDescription
-            appState.statusMessage = "Mic error: \(error.localizedDescription)"
-            updateMenuBarIcon(recording: false)
-            NSLog("[FlowVoice] Failed to start recording: \(error)")
-            // Auto-hide after showing error for 2 seconds
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                appState.reset()
-                floatingPanel.hide()
-                dockWidget.setVisible(true)
-            }
-        }
-    }
-
-    private func cancelDictation() {
-        guard appState.recordingState == .recording else { return }
-        streamingTask?.cancel()
-        streamingTask = nil
-        _ = audioEngine.stopRecording()
-        appState.reset()
-        updateMenuBarIcon(recording: false)
-        floatingPanel.hide()
-        dockWidget.setVisible(true)
-        NSLog("[FlowVoice] Dictation cancelled")
-    }
-
-    private func stopDictation() {
-        // If we're in error state (e.g. model not loaded popup), just dismiss
-        if appState.recordingState == .error {
-            appState.reset()
-            updateMenuBarIcon(recording: false)
-            floatingPanel.hide()
-            return
-        }
-
-        guard appState.recordingState == .recording else { return }
-
-        streamingTask?.cancel()
-        streamingTask = nil
-
-        let audioSamples = audioEngine.stopRecording()
-        NSLog("[FlowVoice] Recording stopped, got \(audioSamples.count) samples (\(String(format: "%.1f", Double(audioSamples.count) / 16000.0))s audio)")
-
-        guard !audioSamples.isEmpty else {
-            appState.reset()
-            updateMenuBarIcon(recording: false)
-            floatingPanel.hide()
-            dockWidget.setVisible(true)
-            return
-        }
-
-        Task {
-            await processDictation(audioSamples: audioSamples)
-        }
-    }
-
-    private func processDictation(audioSamples: [Float]) async {
-        // Wait for model to finish loading if needed
-        if !appState.isModelLoaded {
-            appState.recordingState = .transcribing
-            appState.statusMessage = "Waiting for model..."
-            NSLog("[FlowVoice] Model not ready yet, waiting...")
-            // Poll until model is loaded (max 30 seconds)
-            for _ in 0..<60 {
-                if appState.isModelLoaded { break }
-                try? await Task.sleep(for: .milliseconds(500))
-            }
-            guard appState.isModelLoaded else {
-                appState.recordingState = .error
-                appState.errorMessage = "Model failed to load"
-                appState.statusMessage = "Model failed to load"
-                try? await Task.sleep(for: .seconds(2))
-                appState.reset()
-                updateMenuBarIcon(recording: false)
-                floatingPanel.hide()
-                dockWidget.setVisible(true)
-                return
-            }
-            NSLog("[FlowVoice] Model ready, proceeding with transcription")
-        }
-
-        // Step 1: Transcribe
-        appState.recordingState = .transcribing
-        appState.statusMessage = "Transcribing..."
-        NSLog("[FlowVoice] Transcribing \(audioSamples.count) samples...")
-
-        do {
-            let language = SettingsManager.shared.language
-            let rawTranscript = try await transcriptionEngine.transcribe(
-                audioSamples: audioSamples,
-                language: language == "auto" ? "en" : language
-            )
-
-            NSLog("[FlowVoice] Transcription result: \"\(rawTranscript)\"")
-
-            guard !rawTranscript.isEmpty else {
-                appState.statusMessage = "No speech detected"
-                try? await Task.sleep(for: .seconds(1))
-                appState.reset()
-                updateMenuBarIcon(recording: false)
-                floatingPanel.hide()
-                dockWidget.setVisible(true)
-                return
-            }
-
-            // Apply personal dictionary corrections
-            let correctedTranscript = personalDictionary.applyCorrections(to: rawTranscript)
-
-            // Apply smart formatting (voice commands for lists, punctuation, paragraphs)
-            let formattedTranscript = textFormatter.format(correctedTranscript)
-            NSLog("[FlowVoice] After formatting: \"\(formattedTranscript)\"")
-            appState.currentTranscript = formattedTranscript
-
-            // Step 2: Enhance (if enabled and API key is set)
-            let finalText: String
-            var wasEnhanced = false
-
-            // Refresh API key in case user changed it in settings
-            claudeClient.apiKey = SettingsManager.shared.claudeAPIKey
-
-            if SettingsManager.shared.enhancementEnabled && !SettingsManager.shared.claudeAPIKey.isEmpty {
-                appState.recordingState = .enhancing
-                appState.statusMessage = "Enhancing..."
-                NSLog("[FlowVoice] Enhancing with Claude...")
-
-                let appContext = contextDetector.detectCurrentApp()
-                let context = DictationContext(
-                    appName: appContext.name,
-                    appBundleID: appContext.bundleID,
-                    appCategory: appContext.category,
-                    personalDictionary: personalDictionary.entries
-                )
-
-                do {
-                    finalText = try await textEnhancer.enhance(
-                        rawTranscript: formattedTranscript,
-                        context: context
-                    )
-                    wasEnhanced = true
-                    NSLog("[FlowVoice] Enhanced: \"\(finalText)\"")
-                } catch {
-                    // Fall back to raw transcript on enhancement failure
-                    NSLog("[FlowVoice] Enhancement failed, using formatted transcript: \(error)")
-                    finalText = formattedTranscript
-                }
-            } else {
-                NSLog("[FlowVoice] Enhancement skipped (disabled or no API key)")
-                finalText = formattedTranscript
-            }
-
-            appState.enhancedText = finalText
-
-            // Step 3: Insert
-            appState.recordingState = .inserting
-            appState.statusMessage = "Inserting..."
-            NSLog("[FlowVoice] Inserting text: \"\(finalText)\"")
-
-            textInserter.insertText(finalText)
-
-            // Save to history
-            let insertedApp = contextDetector.detectCurrentApp().name
-            appState.addToHistory(finalText, wasEnhanced: wasEnhanced, appName: insertedApp)
-
-            // Auto-expand dock so the user can see/copy the transcription
-            // (especially useful when no input field is focused)
-            dockWidget.expand()
-
-            appState.statusMessage = "Done"
-            // Show green checkmark briefly, then auto-hide
-            try? await Task.sleep(for: .milliseconds(600))
-
-        } catch {
-            // Show error state (red circle)
-            appState.recordingState = .error
-            appState.errorMessage = error.localizedDescription
-            appState.statusMessage = "Error: \(error.localizedDescription)"
-            NSLog("[FlowVoice] Dictation error: \(error)")
-            // Save failed transcription to history so user can see what went wrong
-            let partial = appState.currentTranscript
-            if !partial.isEmpty {
-                appState.addToHistory(partial, status: .failed, appName: nil)
-            }
-            dockWidget.expand()
-            // Show error for 3 seconds before hiding
-            try? await Task.sleep(for: .seconds(3))
-        }
-
-        appState.reset()
-        updateMenuBarIcon(recording: false)
-        floatingPanel.hide()
-    }
-
-    // MARK: - Command Mode
+    // A cancelled worker must release Whisper before the next session can decode.
+    func startDictation() { start(mode: .dictation) }
 
     private func startCommandMode() {
-        guard appState.recordingState == .idle else { return }
-        guard appState.isModelLoaded else {
-            appState.statusMessage = "No model loaded."
-            return
-        }
-
-        // Grab currently selected text via Cmd+C simulation
-        selectedTextBeforeCommand = textInserter.getSelectedTextSync()
-
-        guard let selected = selectedTextBeforeCommand, !selected.isEmpty else {
-            appState.statusMessage = "Select text first, then use Command Mode"
-            Task {
-                try? await Task.sleep(for: .seconds(2))
-                if appState.recordingState == .idle {
-                    appState.statusMessage = "Ready"
-                }
-            }
-            return
-        }
-
-        appState.dictationMode = .command
-        appState.recordingState = .recording
-        appState.currentTranscript = ""
-
-        updateMenuBarIcon(recording: true)
-        dockWidget.setVisible(false)
-        floatingPanel.show(
-            appState: appState,
-            onCancel: { [weak self] in self?.cancelCommandMode() },
-            onStop: { [weak self] in self?.stopCommandMode() }
-        )
-
-        do {
-            try audioEngine.startRecording()
-            appState.statusMessage = "Listening for command..."
-        } catch {
-            appState.recordingState = .idle
-            appState.dictationMode = .dictation
-            appState.statusMessage = "Mic error: \(error.localizedDescription)"
-            updateMenuBarIcon(recording: false)
-        }
-    }
-
-    private func cancelCommandMode() {
-        guard appState.recordingState == .recording && appState.dictationMode == .command else { return }
-        _ = audioEngine.stopRecording()
-        appState.reset()
-        updateMenuBarIcon(recording: false)
-        floatingPanel.hide()
-        dockWidget.setVisible(true)
-        selectedTextBeforeCommand = nil
-        NSLog("[FlowVoice] Command mode cancelled")
-    }
-
-    private func stopCommandMode() {
-        guard appState.recordingState == .recording && appState.dictationMode == .command else { return }
-
-        let audioSamples = audioEngine.stopRecording()
-
-        guard !audioSamples.isEmpty, let selectedText = selectedTextBeforeCommand else {
-            appState.reset()
-            updateMenuBarIcon(recording: false)
-            floatingPanel.hide()
-            dockWidget.setVisible(true)
-            return
-        }
-
-        Task {
-            await processCommand(audioSamples: audioSamples, selectedText: selectedText)
-        }
-    }
-
-    private func processCommand(audioSamples: [Float], selectedText: String) async {
-        appState.recordingState = .transcribing
-        appState.statusMessage = "Transcribing command..."
-
-        // Refresh API key
-        claudeClient.apiKey = SettingsManager.shared.claudeAPIKey
-
-        do {
-            let command = try await transcriptionEngine.transcribe(audioSamples: audioSamples)
-            NSLog("[FlowVoice] Command: \"\(command)\"")
-
-            guard !command.isEmpty else {
-                appState.statusMessage = "No command detected"
-                try? await Task.sleep(for: .seconds(1))
-                appState.reset()
-                updateMenuBarIcon(recording: false)
-                floatingPanel.hide()
-                dockWidget.setVisible(true)
+        if appState.isRecording && appState.dictationMode == .dictation {
+            // A late C press must never throw away a conversation.
+            if appState.protectDraft || (appState.liveDraft?.cursor ?? 0) > 0 {
+                hotkeyManager.syncRecording(true)
                 return
             }
-
-            appState.currentTranscript = command
-            appState.recordingState = .enhancing
-            appState.statusMessage = "Executing: \"\(command)\""
-
-            let appContext = contextDetector.detectCurrentApp()
-            let context = DictationContext(
-                appName: appContext.name,
-                appBundleID: appContext.bundleID,
-                appCategory: appContext.category,
-                personalDictionary: personalDictionary.entries
-            )
-
-            let result = try await textEnhancer.executeCommand(
-                command: command,
-                selectedText: selectedText,
-                context: context
-            )
-
-            // Insert the transformed text (replaces selection since text was selected)
-            appState.recordingState = .inserting
-            textInserter.insertText(result)
-
-            appState.statusMessage = "Done"
-            try? await Task.sleep(for: .milliseconds(500))
-
-        } catch {
-            appState.statusMessage = "Command error: \(error.localizedDescription)"
-            NSLog("[FlowVoice] Command mode error: \(error)")
-            try? await Task.sleep(for: .seconds(2))
+            cancelRecording()
         }
-
-        appState.reset()
-        updateMenuBarIcon(recording: false)
-        floatingPanel.hide()
-        dockWidget.setVisible(true)
-        selectedTextBeforeCommand = nil
+        guard appState.canRecord else {
+            hotkeyManager.syncRecording(false)
+            return
+        }
+        guard !SettingsManager.shared.claudeAPIKey.isEmpty else {
+            showError("Add a Claude API key in Settings to edit selected text.")
+            return
+        }
+        // Cancelling push-to-talk clears the hotkey state. Restore it before
+        // the synthetic copy event and abandon the edit if the key is released.
+        hotkeyManager.syncRecording(true, command: true)
+        let target = NSWorkspace.shared.frontmostApplication
+        let selection = textInserter.getSelectedTextSync()
+        guard hotkeyManager.commandIsHeld else { return }
+        guard target?.isActive == true, let value = selection, !value.isEmpty else {
+            showError("Select text before using a voice command.")
+            return
+        }
+        selectedText = value
+        start(mode: .command)
     }
 
-    // MARK: - Streaming Preview
+    private func start(mode: DictationMode) {
+        let front = NSWorkspace.shared.frontmostApplication
+        let target = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
+        beginRecording(mode: mode, target: target)
+    }
 
-    private func startStreamingPreview() {
-        streamingTask?.cancel()
-        // Use nonisolated wrapper to avoid inheriting @MainActor from AppDelegate.
-        // Transcription is CPU-intensive and must NOT run on the main thread.
-        let engine = self.transcriptionEngine
-        let audio = self.audioEngine
-        let state = self.appState
-        streamingTask = Task.detached { [weak state] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { break }
-
-                let isRecording = await state?.recordingState == .recording
-                guard isRecording else { break }
-
-                let samples = audio.getCurrentSamples()
-                guard samples.count > 8000 else { continue } // At least 0.5s of audio
-
-                if let preview = try? await engine.transcribe(audioSamples: samples) {
-                    guard !Task.isCancelled else { break }
-                    await MainActor.run {
-                        state?.currentTranscript = preview
+    func beginRecording(mode: DictationMode, target: NSRunningApplication?) {
+        if appState.hasError { dismissError() }
+        guard appState.canRecord else {
+            hotkeyManager.syncRecording(false)
+            if !appState.isModelLoaded { notify(appState.statusMessage) }
+            return
+        }
+        recordingTarget = target
+        var session: (TranscriptDraft, RecordingAudio)?
+        do {
+            if mode == .dictation {
+                session = try journal.begin(language: appState.language, model: appState.selectedModel)
+            }
+            try audioEngine.startRecording(microphoneUID: appState.microphoneUID, recording: session?.1)
+        } catch {
+            if let (draft, audio) = session {
+                audio.finish()
+                audio.flush()
+                try? journal.discard(draft.id)
+            }
+            showError(error.localizedDescription)
+            return
+        }
+        appState.dictationMode = mode
+        appState.recordingStartTime = Date()
+        appState.currentTranscript = ""
+        appState.recordingState = .recording
+        appState.statusMessage = mode == .command ? "Listening for command" : "Listening"
+        hotkeyManager.syncRecording(true, command: mode == .command)
+        statusItem?.button?.contentTintColor = .systemOrange
+        expandDock(false)
+        if let (draft, audio) = session {
+            capture = audio
+            startWorker(draft, live: audio)
+            captureMonitor = Task { [weak self] in
+                var lastWrite = ProcessInfo.processInfo.systemUptime
+                var lastSample = 0
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled, let self, self.capture === audio, self.appState.isRecording else { return }
+                    let state = audio.snapshot
+                    self.appState.capturedSamples = state.count
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if state.count != lastSample {
+                        lastWrite = now
+                        lastSample = state.count
+                    }
+                    if state.failed || state.interrupted || !self.audioEngine.isRunning || now - lastWrite > 6 {
+                        self.interruptCapture(state.failed ? .storage : .interrupted)
+                        return
                     }
                 }
             }
         }
     }
 
-    // MARK: - UI Actions
+    private func stopCapture() -> [Float] {
+        captureMonitor?.cancel()
+        captureMonitor = nil
+        let command = audioEngine.stopRecording()
+        capture?.finish()
+        capture = nil
+        hotkeyManager.syncRecording(false)
+        statusItem?.button?.contentTintColor = nil
+        appState.audioLevel = 0
+        return command
+    }
 
-    @objc private func togglePopover() {
-        guard let button = statusItem?.button else { return }
+    func cancelRecording() {
+        guard appState.isRecording else { return }
+        if appState.protectDraft {
+            interruptCapture(nil)
+            return
+        }
+        let draft = appState.liveDraft
+        let audio = capture
+        let previous = streamingTask
+        previous?.cancel()
+        _ = stopCapture()
+        resetSession()
+        if let draft {
+            Task {
+                await previous?.value
+                audio?.flush()
+                removeDraft(draft.id)
+            }
+        }
+    }
 
-        if let popover, popover.isShown {
-            popover.performClose(nil)
+    /// Keep the audio and saved text if the mic stops or a long recording is cancelled.
+    private func interruptCapture(_ failure: RecordingFailure?) {
+        let processing = streamingTask
+        let audio = capture
+        processing?.cancel()
+        _ = stopCapture()
+        appState.recordingState = .transcribing
+        appState.statusMessage = "Saving draft…"
+        dockWidget.update()
+        Task {
+            await processing?.value
+            audio?.flush()
+            resetSession()
+            refreshDrafts()
+            if let failure {
+                showError(failure.localizedDescription)
+            } else {
+                notify("Draft kept on this Mac. Finish or discard it on Home.")
+            }
+        }
+    }
+
+    func finishRecording() {
+        guard appState.isRecording else { return }
+        let command = appState.dictationMode == .command
+        let samples = stopCapture()
+        appState.recordingState = .transcribing
+        appState.statusMessage = command ? "Transcribing command…" : "Finishing transcript…"
+        dockWidget.update()
+        // The running worker sees EOF and drains only its remaining audio.
+        if command { finishCommand(samples) }
+    }
+
+    func retry(_ item: InterruptedRecording) {
+        guard appState.canRecord, appState.recoverable.contains(where: { $0.id == item.id }) else { return }
+        open(.home)
+        recordingTarget = nil
+        appState.isRecovering = true
+        appState.recordingState = .transcribing
+        appState.statusMessage = "Recovering transcript…"
+        appState.capturedSamples = item.samples
+        dockWidget.update()
+        startWorker(item.draft, recorded: item.samples)
+    }
+
+    private func startWorker(_ draft: TranscriptDraft, live: RecordingAudio? = nil, recorded: Int = 0) {
+        let previous = streamingTask
+        let worker = LiveTranscriber(journal: journal, decoder: liveDecoder)
+        appState.liveDraft = draft
+        streamingTask = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            do {
+                let value = try await worker.run(draft, live: live, recorded: recorded) { [weak self] updated, count in
+                    self?.showProgress(updated, count: count)
+                }
+                try Task.checkCancellation()
+                guard appState.liveDraft?.id == draft.id else { return }
+                guard value.missing == 0 else { throw RecordingFailure.gaps }
+                guard !value.text.isEmpty else { throw RecordingFailure.noWords }
+                try await saveTranscript(value)
+            } catch {
+                guard !Task.isCancelled, appState.liveDraft?.id == draft.id else { return }
+                if appState.isRecording { _ = stopCapture() }
+                live?.flush()
+                resetSession()
+                refreshDrafts()
+                showError(error.localizedDescription)
+            }
+        }
+    }
+
+    private func showProgress(_ draft: TranscriptDraft, count: Int) {
+        guard !Task.isCancelled, appState.liveDraft?.id == draft.id else { return }
+        appState.liveDraft = draft
+        appState.capturedSamples = max(appState.capturedSamples, count)
+        if let index = draft.parts.indices.last, draft.parts[index].text != "" {
+            appState.currentTranscript = draft.phrase(at: index)
+        }
+    }
+    private var context: DictationContext {
+        let current =
+            recordingTarget?.isActive == true && SettingsManager.shared.contextAwareFormatting
+            ? contextDetector.detectCurrentApp() : AppContext(name: "Text field", bundleID: "", category: .other)
+        return DictationContext(
+            appName: current.name, appBundleID: current.bundleID, appCategory: current.category,
+            personalDictionary: personalDictionary.entries)
+    }
+
+    private func saveTranscript(_ draft: TranscriptDraft) async throws {
+        let original = draft.text
+        // Conversational speech can include phrases such as "scratch that" or
+        // "never mind". Never let the command formatter cut a meeting short.
+        let verbatim = (draft.isConversation && appState.preserveConversation) || appState.isRecovering
+        var text = verbatim ? original : textFormatter.format(personalDictionary.applyCorrections(to: original))
+        if text.isEmpty { text = original }
+        let settings = SettingsManager.shared
+        var enhanced = false
+        if !verbatim && settings.enhancementEnabled && !settings.claudeAPIKey.isEmpty {
+            claudeClient.apiKey = settings.claudeAPIKey
+            appState.recordingState = .enhancing
+            appState.statusMessage = "Enhancing…"
+            if let result = try? await textEnhancer.enhance(rawTranscript: text, context: context), !result.isEmpty {
+                text = result
+                enhanced = true
+            }
+        }
+
+        try Task.checkCancellation()
+        guard let history = appState.historyStore else { throw RecordingFailure.history }
+        let destination = recordingTarget
+        let shouldInsert = destination?.isActive == true && AXIsProcessTrusted() && !appState.isRecovering
+        try history.saveRecording(
+            draft, text: text, enhanced: enhanced,
+            source: shouldInsert ? destination?.localizedName ?? "FlowVoice" : "FlowVoice")
+        // Only after SwiftData confirms the save may we retire the recovery copy.
+        deliver(text, to: shouldInsert ? destination : nil, showRecent: true)
+        removeDraft(draft.id)
+    }
+
+    private func finishCommand(_ samples: [Float]) {
+        guard let selection = selectedText, !samples.isEmpty else {
+            showError("No audio captured. Check your input.")
+            return
+        }
+        let previous = streamingTask
+        Task {
+            await previous?.value
+            do {
+                let command = try await transcriptionEngine.transcribe(
+                    audioSamples: samples, language: appState.language)
+                guard !command.isEmpty else { throw RecordingFailure.noWords }
+                claudeClient.apiKey = SettingsManager.shared.claudeAPIKey
+                appState.recordingState = .enhancing
+                appState.statusMessage = "Applying edit…"
+                let edit = try await textEnhancer.executeCommand(
+                    command: command, selectedText: selection, context: context)
+                guard !edit.isEmpty else {
+                    showError("Nothing to insert.")
+                    return
+                }
+                if let target = recordingTarget, target.isActive, AXIsProcessTrusted() {
+                    deliver(edit, to: target, showRecent: false)
+                } else {
+                    appState.historyStore?.add(
+                        text: edit, duration: Double(samples.count) / Double(SpeechWindow.rate),
+                        wasEnhanced: true, status: .success, appName: "FlowVoice")
+                    if appState.historyStore == nil || appState.historyStore?.saveFailed == true {
+                        copy(edit)
+                        resetSession()
+                    } else {
+                        deliver(edit, to: nil, showRecent: false)
+                    }
+                }
+            } catch { showError(error.localizedDescription) }
+        }
+    }
+
+    private func deliver(_ text: String, to target: NSRunningApplication?, showRecent: Bool) {
+        appState.recordingState = .inserting
+        appState.currentTranscript = text
+        if let target {
+            textInserter.insertText(text, into: target)
+            appState.statusMessage = "Sent to \(target.localizedName ?? "app")"
         } else {
-            popover?.contentViewController = makeMenuBarHostingController()
-            popover?.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            appState.statusMessage = "Saved to history"
+            notify(appState.statusMessage)
+        }
+        let reveal =
+            showRecent && appState.showDock && !(appState.homeVisible && NSApp.isActive && appState.page == .home)
+        dockWidget.update()
+        feedbackTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, let self else { return }
+            self.resetSession()
+            if reveal { self.expandDock(true) }
         }
     }
 
-    func openSettings() {
-        if let window = settingsWindow, window.isVisible {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        let settingsView = SettingsView(
-            appState: appState,
-            modelManager: modelManager,
-            onModelChange: { [weak self] model in
-                self?.changeModel(to: model)
-            },
-            onHotkeyChange: { [weak self] hotkey in
-                self?.hotkeyManager.setPTTHotkey(hotkey)
-            },
-            onToggleHotkeyChange: { [weak self] hotkey in
-                self?.hotkeyManager.setToggleHotkey(hotkey)
-            },
-            onModelDownload: { [weak self] model in
-                self?.downloadModel(model)
-            },
-            onPauseHotkey: { [weak self] in
-                self?.hotkeyManager.pause()
-            },
-            onResumeHotkey: { [weak self] in
-                self?.hotkeyManager.resume()
-            },
-            personalDictionary: personalDictionary
-        )
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 400),
-            styleMask: [.titled, .closable, .miniaturizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "FlowVoice Settings"
-        window.contentViewController = NSHostingController(rootView: settingsView)
-        window.center()
-        window.isReleasedWhenClosed = false
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-
-        self.settingsWindow = window
-    }
-
-    private func setupHistoryStore() {
+    func refreshDrafts() {
         do {
-            let container = try ModelContainer(for: TranscriptionRecord.self)
-            self.modelContainer = container
-            let store = HistoryStore(context: container.mainContext)
-            HistoryMigrator.migrateIfNeeded(store: store)
-            appState.attachStore(store)
+            var pending: [InterruptedRecording] = []
+            for item in try journal.pending() where item.id != appState.liveDraft?.id {
+                if (try? appState.historyStore?.containsRecording(item.id)) == true {
+                    // A previous process may have exited between saving history and cleanup.
+                    // A cleanup error on one saved item must not hide other drafts.
+                    removeDraft(item.id)
+                } else {
+                    pending.append(item)
+                }
+            }
+            appState.recoverable = pending
+        } catch { notify("Couldn’t read or clean up recording drafts.") }
+    }
+
+    func discardRecording(_ item: InterruptedRecording) {
+        guard item.id != appState.liveDraft?.id else { return }
+        removeDraft(item.id)
+    }
+
+    private func removeDraft(_ id: UUID) {
+        do {
+            try journal.discard(id)
+            appState.recoverable.removeAll { $0.id == id }
         } catch {
-            NSLog("[FlowVoice] Failed to init history store: \(error.localizedDescription)")
+            notify("Couldn’t remove the temporary recording. Check the recovery folder.")
         }
     }
 
-    func openHistory() {
-        if let window = historyWindow, window.isVisible {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
+    func exportRecording(_ item: InterruptedRecording) {
+        let save = NSSavePanel()
+        save.allowedContentTypes = [.wav]
+        save.nameFieldStringValue = "FlowVoice recording.wav"
+        guard save.runModal() == .OK, let url = save.url else { return }
+        let journal = journal
+        Task {
+            do {
+                try await Task.detached { try journal.export(item, to: url) }.value
+                notify("Recording exported")
+            } catch { notify("Couldn’t export the audio. The draft is still on this Mac.") }
         }
-        guard let store = appState.historyStore else { return }
-
-        let view = HistoryView(store: store) { [weak self] text in
-            self?.reinsertFromHistory(text)
-        }
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 460),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "FlowVoice History"
-        window.contentViewController = NSHostingController(rootView: view)
-        window.center()
-        window.isReleasedWhenClosed = false
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        self.historyWindow = window
     }
 
-    private func reinsertFromHistory(_ text: String) {
-        // Re-insert into whatever app is now frontmost. Mirror the normal insertion path.
-        textInserter.insertText(text)
+    private func showError(_ message: String) {
+        feedbackTask?.cancel()
+        hotkeyManager.syncRecording(false)
+        statusItem?.button?.contentTintColor = nil
+        appState.recordingState = .error
+        appState.errorMessage = message
+        appState.statusMessage = message
+        dockWidget.update()
+        feedbackTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { self?.dismissError() }
+        }
+    }
+    func dismissError() {
+        guard appState.hasError else { return }
+        feedbackTask?.cancel()
+        resetSession()
+    }
+    private func resetSession() {
+        selectedText = nil
+        recordingTarget = nil
+        appState.reset()
+        hotkeyManager.syncRecording(false)
+        statusItem?.button?.contentTintColor = nil
+        dockWidget.update()
     }
 }

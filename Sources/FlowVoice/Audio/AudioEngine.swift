@@ -1,9 +1,17 @@
 import AVFoundation
 import Accelerate
 
-final class AudioEngine {
+protocol RecordingInput: AnyObject {
+    var onAudioLevel: ((Float) -> Void)? { get set }
+    var isRunning: Bool { get }
+    func startRecording(microphoneUID: String, recording: RecordingAudio?) throws
+    func stopRecording() -> [Float]
+}
+
+final class AudioEngine: RecordingInput {
     private var audioEngine: AVAudioEngine?
-    private var audioSamples: [Float] = []
+    // Short selected-text commands stay in memory. Dictation streams directly to its journal.
+    private var commandSamples: [Float] = []
     private let sampleRate: Double = 16000.0
     private let lock = NSLock()
 
@@ -29,19 +37,23 @@ final class AudioEngine {
         }
     }
 
-    func startRecording() throws {
+    func startRecording(microphoneUID: String = "", recording: RecordingAudio? = nil) throws {
         // Check mic permission synchronously — caller should have requested beforehand
         let status = AVCaptureDevice.authorizationStatus(for: .audio)
         guard status == .authorized else {
             throw AudioEngineError.microphoneAccessDenied
         }
 
-        audioSamples = []
+        lock.withLock { commandSamples = [] }
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
 
+        try Microphone.select(microphoneUID, on: inputNode)
         let inputFormat = inputNode.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw AudioEngineError.microphoneUnavailable
+        }
 
         let targetFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
@@ -55,7 +67,7 @@ final class AudioEngine {
         }
 
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-            self?.processAudioBuffer(buffer, converter: converter, targetFormat: targetFormat)
+            self?.processAudioBuffer(buffer, converter: converter, targetFormat: targetFormat, recording: recording)
         }
 
         engine.prepare()
@@ -68,34 +80,32 @@ final class AudioEngine {
         audioEngine?.stop()
         audioEngine = nil
 
-        lock.lock()
-        let samples = audioSamples
-        lock.unlock()
-
-        return samples
-    }
-
-    func getCurrentSamples() -> [Float] {
-        lock.lock()
-        let samples = audioSamples
-        lock.unlock()
-        return samples
+        return lock.withLock {
+            defer { commandSamples = [] }
+            return commandSamples
+        }
     }
 
     private func processAudioBuffer(
         _ buffer: AVAudioPCMBuffer,
         converter: AVAudioConverter,
-        targetFormat: AVAudioFormat
+        targetFormat: AVAudioFormat,
+        recording: RecordingAudio?
     ) {
         let frameCount = AVAudioFrameCount(
-            Double(buffer.frameLength) * sampleRate / buffer.format.sampleRate
+            ceil(Double(buffer.frameLength) * sampleRate / buffer.format.sampleRate)
         )
         guard frameCount > 0 else { return }
 
-        guard let convertedBuffer = AVAudioPCMBuffer(
-            pcmFormat: targetFormat,
-            frameCapacity: frameCount
-        ) else { return }
+        guard
+            let convertedBuffer = AVAudioPCMBuffer(
+                pcmFormat: targetFormat,
+                frameCapacity: frameCount
+            )
+        else {
+            recording?.inputDidFail()
+            return
+        }
 
         var error: NSError?
         var inputConsumed = false
@@ -111,24 +121,31 @@ final class AudioEngine {
         }
 
         if let error {
+            recording?.inputDidFail()
             print("Audio conversion error: \(error)")
             return
         }
 
-        guard let channelData = convertedBuffer.floatChannelData?[0] else { return }
+        guard let channelData = convertedBuffer.floatChannelData?[0] else {
+            recording?.inputDidFail()
+            return
+        }
         let frameLength = Int(convertedBuffer.frameLength)
+        guard frameLength > 0 else { return }
 
         let samples = Array(UnsafeBufferPointer(start: channelData, count: frameLength))
 
-        lock.lock()
-        audioSamples.append(contentsOf: samples)
-        lock.unlock()
+        if let recording {
+            recording.append(samples)
+        } else {
+            lock.withLock { commandSamples.append(contentsOf: samples) }
+        }
 
         // Calculate RMS level for the visual indicator
         var rms: Float = 0
         vDSP_measqv(channelData, 1, &rms, vDSP_Length(frameLength))
         rms = sqrtf(rms)
-        
+
         // Use logarithmic scaling for much better sensitivity at low volumes
         // This makes quiet speech very visible while loud speech still peaks
         let minDb: Float = -50.0
@@ -144,15 +161,19 @@ final class AudioEngine {
 }
 
 enum AudioEngineError: LocalizedError {
+    case microphoneUnavailable
     case converterCreationFailed
     case microphoneAccessDenied
 
     var errorDescription: String? {
         switch self {
+        case .microphoneUnavailable:
+            return "Microphone unavailable. Choose another input."
         case .converterCreationFailed:
             return "Failed to create audio format converter"
         case .microphoneAccessDenied:
-            return "Microphone access is required. Please enable it in System Settings > Privacy & Security > Microphone."
+            return
+                "Microphone access is required. Please enable it in System Settings > Privacy & Security > Microphone."
         }
     }
 }
