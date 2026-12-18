@@ -2,7 +2,7 @@
 
 Dictate into a message, draft an email or follow a conversation as it turns into text. FlowVoice is a native Mac app that runs Whisper on Apple silicon.
 
-**[Download FlowVoice 3.1 for Mac](https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg)** · [Release notes and checksum](https://github.com/nocodeafrica/whisper/releases/tag/v3.1.0) · [Setup guide](SETUP.md)
+[**Explore FlowVoice**](https://nocodeafrica.github.io/whisper/) · **[Download FlowVoice 3.1 for Mac](https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg)** · [Release notes and checksum](https://github.com/nocodeafrica/whisper/releases/tag/v3.1.0) · [Setup guide](SETUP.md)
 
 macOS 14 or later · Apple silicon (M1 or newer) · Developer ID signed and notarized by Apple
 
