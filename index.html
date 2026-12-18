@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>FlowVoice for Mac | Voice dictation and live transcription</title>
+    <meta
+      name="description"
+      content="Speak into any Mac app or follow a live transcript of a conversation. FlowVoice runs Whisper on your Mac and saves unfinished recordings for recovery."
+    />
+    <meta name="theme-color" content="#fffcf7" />
+    <link rel="sitemap" type="application/xml" href="sitemap.xml" />
+    <link rel="canonical" href="https://nocodeafrica.github.io/whisper/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://nocodeafrica.github.io/whisper/" />
+    <meta property="og:title" content="FlowVoice for Mac · Speak your mind." />
+    <meta
+      property="og:description"
+      content="Dictate into your favorite apps and transcribe conversations as they happen. Your audio stays on your Mac."
+    />
+    <meta property="og:image" content="https://nocodeafrica.github.io/whisper/assets/flowvoice-share.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="FlowVoice dictation for Mac against a sunlit mountain landscape" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="assets/flowvoice.svg" />
+    <link rel="preload" href="assets/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="assets/instrument-serif-italic.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "FlowVoice",
+        "url": "https://nocodeafrica.github.io/whisper/",
+        "operatingSystem": "macOS 14 or later",
+        "processorRequirements": "Apple silicon",
+        "applicationCategory": "ProductivityApplication",
+        "softwareVersion": "3.1.0",
+        "description": "On-device dictation and live conversation transcripts for Mac.",
+        "image": "https://nocodeafrica.github.io/whisper/assets/flowvoice-share.png",
+        "screenshot": "https://nocodeafrica.github.io/whisper/assets/transcript.png",
+        "downloadUrl": "https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+    <script defer src="flow.js"></script>
+  </head>
+  <body id="top">
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" /></symbol>
+      <symbol id="apple" viewBox="0 0 24 24">
+        <path
+          fill="currentColor"
+          stroke="none"
+          d="M17.12 12.58c-.03-2.94 2.4-4.37 2.51-4.44a5.38 5.38 0 0 0-4.25-2.3c-1.81-.2-3.53 1.08-4.46 1.08-.93 0-2.33-1.06-3.85-1.03a5.68 5.68 0 0 0-4.9 2.91c-2.08 3.6-.54 8.9 1.5 11.82.99 1.43 2.17 3.03 3.73 2.97 1.49-.06 2.06-.97 3.86-.97 1.8 0 2.31.97 3.9.94 1.61-.03 2.63-1.45 3.62-2.88a12.84 12.84 0 0 0 1.65-3.41c-.04-.02-3.28-1.25-3.31-4.69ZM14.1 3.96C14.93 2.94 15.51 1.57 15.36.2c-1.21.05-2.7.8-3.56 1.8-.78.9-1.47 2.3-1.29 3.62 1.35.1 2.74-.68 3.59-1.66Z"
+          transform="translate(.9 0)"
+        />
+      </symbol>
+      <symbol id="copy" viewBox="0 0 24 24">
+        <rect x="8" y="8" width="12" height="13" rx="2.7" />
+        <path d="M15.5 8V6A3 3 0 0 0 12.5 3H6a3 3 0 0 0-3 3v7a3 3 0 0 0 3 3h2" />
+      </symbol>
+      <symbol id="mic" viewBox="0 0 24 24">
+        <rect x="8.6" y="2.3" width="6.8" height="12" rx="3.4" />
+        <path d="M5 10.7a7 7 0 0 0 14 0M12 18v4M9 22h6" />
+      </symbol>
+      <symbol id="download" viewBox="0 0 24 24">
+        <path d="M12 3v13m-5-5 5 5 5-5M4 16v3c0 1 .8 1.6 2 1.6h12c1.2 0 2-.6 2-1.6v-3" />
+      </symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></symbol>
+    </svg>
+    <a href="#explore" class="skip">Skip to features</a>
+    <main>
+      <section class="hero" aria-labelledby="title">
+        <picture class="valley">
+          <source media="(max-width:700px)" srcset="assets/valley-mobile.webp" />
+          <img src="assets/valley.webp" alt="" fetchpriority="high" width="2880" height="1660" />
+        </picture>
+        <svg class="birds" viewBox="0 0 177 63" aria-hidden="true">
+          <path
+            d="M4 38q7-1 10 1 3-4 10-4-7 2-10 6-4-3-10-3M47 25q8-2 14 1 4-6 12-8-8 4-11 11-6-4-15-4M102 36q6 0 10 4 4-2 9 0-6-.2-10 2-3-4-9-6M131 11q4-1 8 1 3-4 8-4-6 2-8 6-3-2-8-3M159 19q5 0 7 3 2-2 6-2-5 1-6 3-2-2-7-4M15 55q4 0 8 3 2-3 7-4-6 2-7 6-2-3-8-5"
+          />
+        </svg>
+        <header>
+          <a href="#top" class="brand"
+            ><img src="assets/flowvoice.svg" alt="" width="36" height="36" />FlowVoice</a
+          >
+          <nav id="navigation" aria-label="Main">
+            <a href="#explore">Features</a><a href="#privacy">Privacy</a><a href="#faq">FAQ</a>
+            <a href="https://github.com/nocodeafrica/whisper"
+              >GitHub <svg aria-hidden="true"><use href="#arrow" /></svg
+            ></a>
+          </nav>
+          <div class="right">
+            <a
+              class="nav-download"
+              href="https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg"
+              >Download<svg aria-hidden="true"><use href="#download" /></svg
+            ></a>
+            <button
+              class="menu"
+              aria-label="Toggle navigation"
+              aria-expanded="false"
+              aria-controls="navigation"
+            >
+              <span></span><span></span>
+            </button>
+          </div>
+        </header>
+
+        <div class="opening">
+          <a class="release" href="https://github.com/nocodeafrica/whisper/releases/tag/v3.1.0">
+            <span>New in 3.1</span> Live transcription <svg aria-hidden="true"><use href="#arrow" /></svg>
+          </a>
+          <h1 id="title">Speak your <em>mind.</em></h1>
+          <p class="subtitle">
+            Turn your voice into text in any app. From quick replies<br class="wide" />
+            to long conversations, it all runs on your Mac.
+          </p>
+          <a
+            href="https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg"
+            class="cta"
+            ><svg aria-hidden="true"><use href="#apple" /></svg>Download for Mac</a
+          >
+          <p class="requirements">Free <b>·</b> Apple silicon <b>·</b> macOS 14+</p>
+        </div>
+
+        <div
+          class="demo"
+          role="group"
+          aria-label="Animated dictation example. This demo does not use your microphone."
+        >
+          <div class="paper">
+            <div class="bar">
+              <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="app"><i aria-hidden="true"></i>Quick Note</div>
+              <button id="copy-note" title="Copy sample text" aria-label="Copy sample text">
+                <svg aria-hidden="true"><use href="#copy" /></svg>
+              </button>
+              <span role="status" id="copy-status"></span>
+            </div>
+            <p class="note" aria-hidden="true">
+              <span id="phrase"
+                >Let’s take the scenic route home. I’d love to catch the sunset over the mountains.</span
+              ><i></i>
+            </p>
+            <span class="sr">This example cycles through three sample notes.</span>
+          </div>
+          <div class="recorder">
+            <button
+              id="handle"
+              aria-label="Move sample recorder with arrow keys. Press Enter to recenter."
+              title="Drag to move. Click to reset."
+            >
+              <svg aria-hidden="true"><use href="#mic" /></svg>
+              <canvas id="wave" width="360" height="110" aria-hidden="true"></canvas>
+              <span class="time">00:04</span>
+            </button>
+            <button id="play" aria-label="Pause demo" title="Pause demo">
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path class="pause" d="M9 6v12M15 6v12" />
+                <path class="play" d="m7 4 12 8-12 8Z" />
+              </svg>
+            </button>
+            <div class="hint" aria-hidden="true">
+              <svg viewBox="0 0 56 32"><path d="M52 25C34 30 19 22 9 8M9 20 8 7l13 3" /></svg>
+              <span>Drag me</span>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="explore wrap" id="explore" aria-labelledby="features-title">
+        <div class="intro">
+          <p class="label">Inside FlowVoice</p>
+          <h2 id="features-title">A closer <em>look.</em></h2>
+          <p>
+            Hold <kbd>fn</kbd> to dictate where you’re typing. Release to put the words at your cursor. For
+            longer thoughts, tap <kbd>Left Control</kbd> once to start and again to finish.
+          </p>
+        </div>
+        <div class="showcase">
+          <div class="choices" role="group" aria-label="Explore the app">
+            <details
+              name="tour"
+              open
+              data-image="transcript"
+              data-alt="Home showing a waveform and live transcript with timestamps"
+            >
+              <summary>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 10v4m4-8v12m5-16v20m5-15v10m4-7v4" /></svg
+                >Live transcription<svg aria-hidden="true"><use href="#plus" /></svg>
+              </summary>
+              <p>
+                Open the floating waveform while you talk. Follow the transcript as it grows every few
+                seconds, then save the whole conversation to History.
+              </p>
+            </details>
+            <details
+              name="tour"
+              data-image="recovery"
+              data-alt="Home showing an unfinished recording and its Finish button"
+            >
+              <summary>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 9a9 9 0 1 1 1.6 8.2M3 3v6h6M12 7v5l3 2" /></svg
+                >Recording recovery<svg aria-hidden="true"><use href="#plus" /></svg>
+              </summary>
+              <p>
+                If recording stops unexpectedly, reopen FlowVoice to pick up from the last saved section.
+                Retry missing words or export the audio.
+              </p>
+            </details>
+            <details
+              name="tour"
+              data-image="dictionary"
+              data-alt="Dictionary showing a saved spelling correction"
+            >
+              <summary>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 6C9 3 5 3 2 4v15c3-1 7-1 10 2 3-3 7-3 10-2V4c-3-1-7-1-10 2Zm0 0v15" /></svg
+                >Personal dictionary<svg aria-hidden="true"><use href="#plus" /></svg>
+              </summary>
+              <p>
+                Save the right spelling for people, products and phrases you use often. Test a correction on a
+                sentence before you dictate.
+              </p>
+            </details>
+            <details
+              name="tour"
+              data-image="appearance"
+              data-alt="Appearance showing waveform style and color options"
+            >
+              <summary>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 3v8m0 5v5m8-18v2m0 5v11m8-18v11m0 5v2" />
+                  <circle cx="4" cy="13.5" r="2.5" />
+                  <circle cx="12" cy="7.5" r="2.5" />
+                  <circle cx="20" cy="16.5" r="2.5" /></svg
+                >Floating recorder<svg aria-hidden="true"><use href="#plus" /></svg>
+              </summary>
+              <p>
+                Drag the waveform or timer wherever you like. Your recorder remembers its spot. Choose from
+                ten waveforms and six colors.
+              </p>
+            </details>
+          </div>
+          <button class="frame" aria-label="Enlarge app screenshot" aria-haspopup="dialog">
+            <img
+              id="preview"
+              src="assets/transcript.png"
+              width="1120"
+              height="748"
+              alt="Home showing a waveform and live transcript with timestamps"
+              loading="lazy"
+            />
+            <span class="expand"
+              ><svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M14 4h6v6M20 4l-7 7M4 14v6h6m-6 0 7-7" /></svg
+            ></span>
+          </button>
+        </div>
+        <dialog aria-label="FlowVoice screenshot">
+          <form method="dialog">
+            <button aria-label="Close screenshot">
+              <svg aria-hidden="true"><use href="#plus" /></svg>
+            </button>
+          </form>
+          <img width="1120" height="748" alt="" id="large" />
+        </dialog>
+      </section>
+
+      <section id="privacy" class="privacy">
+        <div class="wrap">
+          <div>
+            <p class="label">Privacy</p>
+            <h2>Your audio stays <br />on <em>your Mac.</em></h2>
+          </div>
+          <div class="copy">
+            <p>
+              FlowVoice uses Whisper on your Mac. Once your model is downloaded, you can dictate offline
+              without an account.
+            </p>
+            <p>
+              Temporary audio lets you recover an unfinished recording. FlowVoice removes it when your
+              transcript is saved or you discard the recording. Your history stays on this Mac until you
+              delete it.
+            </p>
+            <p>
+              Optional Claude features use your own API key and send text to Anthropic. You can leave them off
+              and still dictate and transcribe.
+            </p>
+            <a class="text-link" href="https://github.com/nocodeafrica/whisper/blob/v3.1.0/SETUP.md"
+              >Read the setup guide <svg aria-hidden="true"><use href="#arrow" /></svg
+            ></a>
+          </div>
+        </div>
+      </section>
+
+      <section id="faq" class="faq wrap">
+        <div>
+          <p class="label">Getting started</p>
+          <h2>Questions? <br /><em>Answers.</em></h2>
+        </div>
+        <div class="answers">
+          <details>
+            <summary>
+              Will it run on my Mac?<svg aria-hidden="true"><use href="#plus" /></svg>
+            </summary>
+            <p>
+              FlowVoice 3.1 runs on Apple silicon Macs (M1 or later) with macOS 14 Sonoma or newer. Open the
+              Apple menu and choose About This Mac to check your chip and macOS version.
+            </p>
+          </details>
+          <details>
+            <summary>
+              How do I install FlowVoice?<svg aria-hidden="true"><use href="#plus" /></svg>
+            </summary>
+            <p>
+              <a
+                href="https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg"
+                >Download the disk image</a
+              >, open it and drag FlowVoice into Applications. Open the app from there and allow Microphone
+              for recording and Accessibility for shortcuts and text insertion.
+            </p>
+            <p>
+              The app is signed with Developer ID and notarized by Apple. Stay online for the initial Whisper
+              Small download and wait for “Ready to dictate.”
+            </p>
+          </details>
+          <details>
+            <summary>
+              Is FlowVoice free?<svg aria-hidden="true"><use href="#plus" /></svg>
+            </summary>
+            <p>
+              Yes. Dictation, live transcription, history and the dictionary work without a subscription. If
+              you choose to use Claude for text cleanup or voice edits, Anthropic bills that usage through
+              your own API key.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Can I transcribe a long conversation?<svg aria-hidden="true"><use href="#plus" /></svg>
+            </summary>
+            <p>
+              Start a dictation on Home. Your Mac works on short sections while you speak, so Finish only
+              needs to process what’s left. Long conversations skip voice commands and text cleanup by
+              default.
+            </p>
+            <p>
+              FlowVoice records your selected microphone. It doesn’t capture system audio separately. For a
+              conversation, make sure everyone agrees to recording and the microphone can hear each speaker.
+            </p>
+          </details>
+          <details>
+            <summary>
+              What if my shortcut doesn’t work?<svg aria-hidden="true"><use href="#plus" /></svg>
+            </summary>
+            <p>
+              Enable FlowVoice under System Settings → Privacy &amp; Security → Accessibility. If the Globe
+              key opens emoji or switches languages, set “Press Globe key to” to “Do Nothing” in Keyboard
+              settings. You can also choose another shortcut in FlowVoice.
+            </p>
+          </details>
+        </div>
+      </section>
+
+      <section class="finish">
+        <img src="assets/flowvoice.svg" alt="" width="55" height="55" />
+        <h2>Give it a <em>voice.</em></h2>
+        <a
+          href="https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg"
+          class="cta"
+          ><svg aria-hidden="true"><use href="#apple" /></svg>Download for Mac</a
+        >
+        <p class="requirements">Version 3.1.0 <b>·</b> 6.4 MB <b>·</b> Apple silicon</p>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap">
+        <a href="#top" class="brand"
+          ><img src="assets/flowvoice.svg" alt="" width="30" height="30" />FlowVoice</a
+        >
+        <a href="https://github.com/nocodeafrica/whisper/releases/tag/v3.1.0">Release notes</a>
+        <a href="https://github.com/nocodeafrica/whisper/issues">Support</a>
+        <a href="https://github.com/nocodeafrica/whisper"
+          >GitHub <svg aria-hidden="true"><use href="#arrow" /></svg
+        ></a>
+      </div>
+    </footer>
+  </body>
+</html>
