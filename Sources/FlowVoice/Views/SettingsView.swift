@@ -71,6 +71,8 @@ struct SettingsView: FlowSurface {
                         Button("Accessibility") { privacy("Accessibility") }.buttonStyle(FlowButton())
                     }
                 }
+            case .languages: LanguageSettings(app:app)
+            case .assistant: AssistantSettings(app:app)
             case .transcription:
                 Text("On-device speech recognition").heading(17)
                 Text("Choose a Whisper model. Larger models use more memory.").foregroundStyle(Flow.muted).padding(

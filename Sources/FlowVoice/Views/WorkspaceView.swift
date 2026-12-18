@@ -55,6 +55,7 @@ struct WorkspaceView: FlowSurface {
     @ViewBuilder var content: some View {
         switch state.page {
         case .home: HomeView(app: app)
+        case .studio: StudioView(app: app)
         case .history: HistoryView(app: app)
         case .dictionary: DictionaryView(app: app)
         case .commands: VoiceCommands(app: app)
@@ -87,9 +88,9 @@ private struct Sidebar: FlowSurface {
                     }.padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
                 }.help(compact ? "Expand sidebar" : "Home")
                     .padding(.top, roomy ? 14 : 4).padding(.bottom, roomy ? 28 : 14)
-                ForEach(FlowPage.allCases.prefix(4)) { link($0, roomy) }
+                ForEach(FlowPage.allCases.dropLast(3)) { link($0, roomy) }
                 Spacer(minLength: 8)
-                if !compact && geometry.size.height >= 624 {
+                if !compact && geometry.size.height >= (roomy ? 718 : 662) {
                     Button {
                         state.sheet = .week
                     } label: {
@@ -99,7 +100,11 @@ private struct Sidebar: FlowSurface {
                 ForEach(FlowPage.allCases.suffix(3)) { link($0, roomy) }
                 Divider().padding(.vertical, roomy ? 15 : 8)
                 Button {
-                    modelPickerOpen = true
+                    if SpeechPack.pack(state.language) != nil {
+                        app.settings(.languages)
+                    } else {
+                        modelPickerOpen = true
+                    }
                 } label: {
                     HStack(spacing: 9) {
                         Image(systemName: "cpu").font(.system(size: 17)).foregroundStyle(Flow.text)
@@ -107,13 +112,18 @@ private struct Sidebar: FlowSurface {
                             .shadow(color: .black.opacity(0.07), radius: 2, y: 1)
                         if !compact {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("Whisper \(state.selectedModel.title)").font(.flow(13, .semibold)).lineLimit(1)
+                                Text(SpeechPack.pack(state.language)?.title ?? "Whisper \(state.selectedModel.title)")
+                                    .font(.flow(13, .semibold)).lineLimit(1)
                                     .minimumScaleFactor(0.85)
                                 HStack(spacing: 6) {
-                                    StatusDot(color: state.isModelLoaded ? Flow.green : Flow.orange)
+                                    StatusDot(
+                                        color: state.isModelLoaded && !state.studio.region.missing(state.language)
+                                            ? Flow.green : Flow.orange)
                                     Text(
-                                        state.isModelLoaded
-                                            ? "On device" : state.isModelDownloading ? "Loading…" : "Unavailable"
+                                        state.studio.region.missing(state.language)
+                                            ? "Setup needed"
+                                            : state.isModelLoaded
+                                                ? "On device" : state.isModelDownloading ? "Loading…" : "Unavailable"
                                     )
                                     .font(.flow(11.5)).foregroundStyle(Flow.muted)
                                 }

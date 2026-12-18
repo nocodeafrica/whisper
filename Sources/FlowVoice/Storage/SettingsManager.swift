@@ -3,7 +3,7 @@ import Foundation
 final class SettingsManager {
     static let shared = SettingsManager()
 
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults

@@ -2,6 +2,7 @@ import Foundation
 import WhisperKit
 
 final class TranscriptionEngine: SpeechDecoder {
+    private let regional = RegionalDecoder()
     private var whisperKit: WhisperKit?
     private var currentModelName: String?
 
@@ -47,7 +48,7 @@ final class TranscriptionEngine: SpeechDecoder {
     }
 
     func transcribe(audioSamples: [Float], language: String = "en") async throws -> String {
-        guard isLoaded else { throw TranscriptionError.modelNotLoaded }
+        guard isLoaded || SpeechPack.pack(language) != nil else { throw TranscriptionError.modelNotLoaded }
 
         guard !audioSamples.isEmpty else {
             return ""
@@ -57,6 +58,7 @@ final class TranscriptionEngine: SpeechDecoder {
     }
 
     func recognize(_ window: SpeechWindow, language: String) async throws -> SpeechWindow.Decoded {
+        if let pack = SpeechPack.pack(language) { return try await regional.recognize(window, pack:pack) }
         guard let whisperKit else { throw TranscriptionError.modelNotLoaded }
         let options = DecodingOptions(
             verbose: false,

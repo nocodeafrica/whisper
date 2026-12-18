@@ -14,6 +14,7 @@ struct FlowVoiceApp: App {
                     Button("Show FlowVoice") { app.open(.home) }.keyboardShortcut("1")
                     Button("History") { app.open(.history) }.keyboardShortcut("2")
                     Button("Dictionary") { app.open(.dictionary) }.keyboardShortcut("3")
+                    Button("Studio") { app.open(.studio) }.keyboardShortcut("4")
                     Button("Search FlowVoice…") { app.search() }.keyboardShortcut("k")
                 }
                 CommandMenu("Dictation") {

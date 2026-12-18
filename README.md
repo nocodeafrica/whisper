@@ -8,6 +8,8 @@ macOS 14 or later · Apple silicon (M1 or newer) · Developer ID signed and nota
 
 ![FlowVoice showing a live transcript with sample text and a timeline](site/assets/transcript.png)
 
+The local 3.2 evaluation build adds [Studio and bilingual transcription](docs/Studio.md). The public download above remains 3.1.
+
 ## Start talking
 
 1. Open the disk image, drag **FlowVoice** into **Applications** and launch it there. Quit any previous copy first.

@@ -16,6 +16,28 @@ final class TranscriptionRecord {
     var statusRaw: String
     var isPinned: Bool
     var appName: String?
+    // Optional columns keep the on-disk 3.1 history eligible for lightweight migration.
+    var original: String?
+    var spokenLanguage: String?
+    var english: String?
+    var pendingEnglish: Data?
+    var studioOutput: String?
+    var outlineOnly: Bool?
+    var checkedSteps: [String]?
+    var studioPlan: Data?
+    @Attribute(.externalStorage) var visualNotes: Data?
+
+    var plan: SessionPlan? { studioPlan.flatMap { try? JSONDecoder().decode(SessionPlan.self, from: $0) } }
+    var frames: [PointFrame] {
+        visualNotes.flatMap { try? JSONDecoder().decode([PointFrame].self, from: $0) } ?? []
+    }
+    var sourceText: String { original ?? text }
+    var preferredText: String { english ?? text }
+    func matches(_ query: String) -> Bool {
+        [text, original, english, studioOutput, spokenLanguage, plan?.title].compactMap { $0 }.contains {
+            $0.localizedStandardContains(query)
+        }
+    }
 
     init(
         text: String,

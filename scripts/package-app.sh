@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RELEASE="$ROOT/.build/release"
 STAGE="$ROOT/.build/FlowVoice.app"
 APP="/Applications/FlowVoice.app"
-VERSION="3.1.0"
+VERSION="3.2.0"
 MODE="${1:-build-and-install}"
 case "$MODE" in
   --stage-only|--install-staged|build-and-install) ;;
@@ -64,7 +64,7 @@ build_stage() {
 	<key>CFBundleShortVersionString</key>
 	<string>${VERSION}</string>
 	<key>CFBundleVersion</key>
-	<string>4</string>
+	<string>5</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>

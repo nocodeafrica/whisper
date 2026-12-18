@@ -188,6 +188,20 @@ final class WorkspaceTests: XCTestCase {
             state.page = page
             try await render(WorkspaceView(app: app), page.rawValue)
         }
+        state.settingsTab = .languages
+        try await render(WorkspaceView(app: app), "Languages")
+        state.settingsTab = .assistant
+        try await render(WorkspaceView(app: app), "Assistant", 826, 590)
+        state.page = .studio
+        state.studio.tab = .memory
+        try await render(WorkspaceView(app: app), "Memory")
+        state.studio.tab = .workflows
+        try await render(WorkspaceView(app: app), "Workflows", 826, 590)
+        state.studio.tab = .create
+        state.studio.purpose = .point
+        try await render(WorkspaceView(app: app), "Point", 826, 590)
+        state.studio.purpose = .dictate
+        state.page = .settings
         state.settingsTab = .transcription
         try await render(WorkspaceView(app: app), "Transcription")
         state.settingsTab = .enhancement
@@ -200,6 +214,14 @@ final class WorkspaceTests: XCTestCase {
             TranscriptEditor(app: app, record: message).padding(25).background(Flow.paper).flowTheme(), "Editor", 570,
             390)
         try await render(MenuBarView(app: app), "Menu", 314, 497)
+        message.original = "Ngiyabonga kakhulu ngokungisiza."
+        message.spokenLanguage = "zu"
+        message.english = "Thank you very much for your help."
+        try await render(
+            TranscriptEditor(app: app, record: message).padding(25).background(Flow.paper).flowTheme(), "English", 658,
+            478)
+        message.original = nil
+        message.english = nil
         state.isDockExpanded = true
         try await render(DockWidget(app: app), "Recents", 362, 352)
         state.recordingState = .recording
@@ -222,6 +244,10 @@ final class WorkspaceTests: XCTestCase {
         state.recordingStartTime = Date().addingTimeInterval(-19)
         try await render(WorkspaceView(app: app), "Listening")
         try await render(WorkspaceView(app: app), "LiveCompact", 778, 560)
+        draft.plan = SessionPlan(purpose: .meeting, translate: false)
+        state.studio.live.update(draft, facts: [])
+        state.liveDraft = draft
+        try await render(WorkspaceView(app: app), "Meeting")
         state.reset()
         state.recoverable = [InterruptedRecording(draft: draft, samples: draft.cursor + 7 * SpeechWindow.rate)]
         try await render(WorkspaceView(app: app), "Recovery")

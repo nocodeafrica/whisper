@@ -66,6 +66,19 @@ struct LiveTranscriptView: FlowSurface {
                     .onChange(of: draft.cursor) { _, _ in if following { scroll.scrollTo("end", anchor: .bottom) } }
                     .onChange(of: following) { _, value in if value { scroll.scrollTo("end", anchor: .bottom) } }
             }
+            if !state.studio.english.translated.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Live English · Preview", systemImage: "character.bubble").font(.flow(12, .semibold))
+                        .foregroundStyle(Flow.orange)
+                    Text(String(state.studio.english.translated.suffix(380))).textSelection(.enabled).lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(14).background(
+                    Flow.side, in: RoundedRectangle(cornerRadius: 14))
+            }
+            if state.studio.liveWarning {
+                Text("Local assistant paused. The original is still recording.").font(.flow(12)).foregroundStyle(
+                    Flow.muted)
+            }
             Label(
                 (draft.isConversation && state.preserveConversation) || state.isRecovering
                     ? "Saving the full transcript on this Mac. Voice commands and cloud cleanup are off."
@@ -115,7 +128,10 @@ struct RecordingDrafts: FlowSurface {
                         Button(item.draft.missing > 0 ? "Retry" : "Finish") { app.retry(item) }
                             .buttonStyle(FlowButton(primary: true))
                             .disabled(!state.canRecord || item.samples == 0)
-                            .help("Finish on this Mac with Whisper \(state.selectedModel.title)")
+                            .help(
+                                "Finish on this Mac with "
+                                    + (SpeechPack.pack(item.draft.language)?.title
+                                        ?? "Whisper \(state.selectedModel.title)"))
                         Menu {
                             Button("Export audio…", systemImage: "waveform") { app.exportRecording(item) }.disabled(
                                 item.samples == 0)

@@ -3,6 +3,7 @@ import SwiftUI
 
 enum FlowPage: String, CaseIterable, Identifiable {
     case home = "Home"
+    case studio = "Studio"
     case history = "History"
     case dictionary = "Dictionary"
     case commands = "Voice commands"
@@ -13,6 +14,7 @@ enum FlowPage: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .home: return "house"
+        case .studio: return "square.and.pencil"
         case .history: return "clock.arrow.circlepath"
         case .dictionary: return "book"
         case .commands: return "command"
@@ -26,6 +28,8 @@ enum FlowPage: String, CaseIterable, Identifiable {
 enum SettingsTab: String, CaseIterable {
     case general = "General"
     case transcription = "Transcription"
+    case languages = "Languages"
+    case assistant = "Assistant"
     case enhancement = "Enhancement"
 }
 enum FlowSheet: Identifiable {
@@ -70,11 +74,12 @@ enum Flow {
     static let gray = Color(hex: "#F2F1EF")
     static let coal = Color(hex: "#1B1A1A")
     static let green = Color(hex: "#38BF7B")
-    static let languages = [
-        ("en", "English"), ("auto", "Auto-detect"), ("fr", "French"), ("de", "German"),
-        ("it", "Italian"), ("ja", "Japanese"), ("ko", "Korean"), ("pt", "Portuguese"),
-        ("es", "Spanish"), ("zh", "Chinese"),
-    ]
+    static let languages =
+        [
+            ("en", "English"), ("auto", "Auto-detect"), ("fr", "French"), ("de", "German"),
+            ("it", "Italian"), ("ja", "Japanese"), ("ko", "Korean"), ("pt", "Portuguese"),
+            ("es", "Spanish"), ("zh", "Chinese"), ("af", "Afrikaans"), ("sw", "Kiswahili"),
+        ] + SpeechPack.allCases.flatMap(\.languages)
     static func languageName(_ code: String) -> String { languages.first(where: { $0.0 == code })?.1 ?? code }
 
     static func registerFont() {

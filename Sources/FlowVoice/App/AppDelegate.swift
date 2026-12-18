@@ -55,6 +55,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var selectedText: String?
     private let journal: RecordingJournal
     private var capture: RecordingAudio?
+    private var pointTask: Task<Void, Never>?
+    private var cursorTask: Task<Void, Never>?
     private var captureMonitor: Task<Void, Never>?
     private var streamingTask: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
@@ -118,6 +120,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         hotkeyManager.stop()
+        pointTask?.cancel()
+        cursorTask?.cancel()
+        appState.studio.liveTask?.cancel()
+        appState.studio.writer.stop()
         streamingTask?.cancel()
         captureMonitor?.cancel()
         if audioEngine.isRunning || capture != nil { _ = audioEngine.stopRecording() }
@@ -302,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkeyManager.setToggleHotkey(appState.tapKey)
         hotkeyManager.onRecordingStart = { [weak self] in self?.startDictation() }
         hotkeyManager.onRecordingStop = { [weak self] in self?.finishRecording() }
+        hotkeyManager.onMark = { [weak self] in self?.capturePoint() }
         hotkeyManager.onCancel = { [weak self] in self?.cancelRecording() }
         hotkeyManager.onCommandModeStart = { [weak self] in self?.startCommandMode() }
         hotkeyManager.onCommandModeStop = { [weak self] in self?.finishRecording() }
@@ -352,6 +359,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func startDictation() { start(mode: .dictation) }
 
     private func startCommandMode() {
+        if appState.studio.region.missing(appState.language) {
+            hotkeyManager.syncRecording(appState.isRecording)
+            settings(.languages)
+            return
+        }
         if appState.isRecording && appState.dictationMode == .dictation {
             // A late C press must never throw away a conversation.
             if appState.protectDraft || (appState.liveDraft?.cursor ?? 0) > 0 {
@@ -395,11 +407,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if !appState.isModelLoaded { notify(appState.statusMessage) }
             return
         }
+        let studio = appState.studio
+        if studio.region.missing(appState.language) {
+            hotkeyManager.syncRecording(false)
+            settings(.languages)
+            notify("Install the speech pack for \(Flow.languageName(appState.language)) first.")
+            return
+        }
+        if mode == .dictation && studio.purpose == .workflow && studio.recipe == nil {
+            hotkeyManager.syncRecording(false)
+            studio.tab = .workflows
+            open(.studio)
+            return
+        }
         recordingTarget = target
         var session: (TranscriptDraft, RecordingAudio)?
         do {
             if mode == .dictation {
-                session = try journal.begin(language: appState.language, model: appState.selectedModel)
+                session = try journal.begin(
+                    language: appState.language, model: appState.selectedModel, plan: studio.plan)
             }
             try audioEngine.startRecording(microphoneUID: appState.microphoneUID, recording: session?.1)
         } catch {
@@ -421,6 +447,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         expandDock(false)
         if let (draft, audio) = session {
             capture = audio
+            studio.points = []
+            studio.live = MeetingNotes(goal: studio.meetingGoal)
+            studio.liveWarning = false
+            studio.lastAnalysis = 0
+            studio.lastMeetingPart = 0
+            studio.english = EnglishProgress()
+            if draft.plan?.purpose == .point {
+                hotkeyManager.canMark = true
+                studio.pointerTrail = []
+                cursorTask = Task { [weak self] in
+                    while !Task.isCancelled {
+                        guard let self, self.capture === audio else { return }
+                        studio.pointerTrail = Array(studio.pointerTrail.suffix(14)) + [NSEvent.mouseLocation]
+                        try? await Task.sleep(for: .milliseconds(90))
+                    }
+                }
+            }
             startWorker(draft, live: audio)
             captureMonitor = Task { [weak self] in
                 var lastWrite = ProcessInfo.processInfo.systemUptime
@@ -444,7 +487,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func capturePoint() {
+        let studio = appState.studio
+        guard let draft = appState.liveDraft, draft.plan?.purpose == .point, let capture,
+            appState.isRecording, !studio.marking
+        else { return }
+        guard studio.points.count < 12 else {
+            notify("12 marks saved for this review.")
+            return
+        }
+        let sample = capture.snapshot.count
+        let path = studio.pointerTrail
+        studio.marking = true
+        pointTask = Task {
+            defer { studio.marking = false }
+            do {
+                let frame = try await PointFrame.capture(number: studio.points.count + 1, sample: sample, trail: path)
+                guard !Task.isCancelled, appState.liveDraft?.id == draft.id else { return }
+                try journal.storeMark(frame, draft: draft.id)
+                studio.points.append(frame)
+                appState.statusMessage = "Listening · \(studio.points.count) marked"
+                NSSound(named: "Tink")?.play()
+            } catch {
+                if !Task.isCancelled { notify(StudioError.capture.localizedDescription) }
+            }
+        }
+    }
+
     private func stopCapture() -> [Float] {
+        appState.studio.liveTask?.cancel()
+        appState.studio.liveTask = nil
+        cursorTask?.cancel()
+        hotkeyManager.canMark = false
+        appState.studio.pointerTrail = []
         captureMonitor?.cancel()
         captureMonitor = nil
         let command = audioEngine.stopRecording()
@@ -458,7 +533,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func cancelRecording() {
         guard appState.isRecording else { return }
-        if appState.protectDraft {
+        if appState.protectDraft || !appState.studio.points.isEmpty {
             interruptCapture(nil)
             return
         }
@@ -512,6 +587,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func retry(_ item: InterruptedRecording) {
         guard appState.canRecord, appState.recoverable.contains(where: { $0.id == item.id }) else { return }
+        if appState.studio.region.missing(item.draft.language) {
+            settings(.languages)
+            notify("Install the speech pack for \(Flow.languageName(item.draft.language)) to retry.")
+            return
+        }
+        appState.studio.live = MeetingNotes()
+        appState.studio.points = (try? journal.marks(item.draft)) ?? []
+        appState.studio.english = journal.english(item.draft)
         open(.home)
         recordingTarget = nil
         appState.isRecovering = true
@@ -552,6 +635,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showProgress(_ draft: TranscriptDraft, count: Int) {
         guard !Task.isCancelled, appState.liveDraft?.id == draft.id else { return }
         appState.liveDraft = draft
+        if let plan = draft.plan, plan.purpose == .meeting {
+            let studio = appState.studio
+            let facts =
+                studio.library.memory ? studio.library.projects.first { $0.id == plan.project }?.current ?? [] : []
+            studio.live.update(draft, facts: facts)
+        }
+        advanceAssistant(draft, journal: journal)
         appState.capturedSamples = max(appState.capturedSamples, count)
         if let index = draft.parts.indices.last, draft.parts[index].text != "" {
             appState.currentTranscript = draft.phrase(at: index)
@@ -566,11 +656,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             personalDictionary: personalDictionary.entries)
     }
 
-    private func saveTranscript(_ draft: TranscriptDraft) async throws {
+    private func saveTranscript(_ incoming: TranscriptDraft) async throws {
+        var draft = incoming
+        let studio = appState.studio
         let original = draft.text
+        if let plan = draft.plan, !draft.isConversation && !appState.isRecovering {
+            draft.plan = studio.session(plan, for: original)
+        }
+        let plan = draft.plan
+        let creative = plan.map { $0.purpose != .dictate } ?? false
+        let translating = plan?.translate == true && draft.language != "en"
+        if plan?.purpose == .point { await pointTask?.value }
+        let frames = try journal.marks(draft)
         // Conversational speech can include phrases such as "scratch that" or
         // "never mind". Never let the command formatter cut a meeting short.
-        let verbatim = (draft.isConversation && appState.preserveConversation) || appState.isRecovering
+        let verbatim =
+            (draft.isConversation && appState.preserveConversation) || appState.isRecovering
+            || creative || translating || SpeechPack.pack(draft.language) != nil
+            || ["sw", "af"].contains(draft.language)
         var text = verbatim ? original : textFormatter.format(personalDictionary.applyCorrections(to: original))
         if text.isEmpty { text = original }
         let settings = SettingsManager.shared
@@ -588,13 +691,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         try Task.checkCancellation()
         guard let history = appState.historyStore else { throw RecordingFailure.history }
         let destination = recordingTarget
-        let shouldInsert = destination?.isActive == true && AXIsProcessTrusted() && !appState.isRecovering
-        try history.saveRecording(
+        let reviewFirst = translating && studio.library.reviewExperimental && ["ny", "yao"].contains(draft.language)
+        let shouldInsert =
+            destination?.isActive == true && AXIsProcessTrusted() && !appState.isRecovering && !creative && !reviewFirst
+        let record = try history.saveRecording(
             draft, text: text, enhanced: enhanced,
-            source: shouldInsert ? destination?.localizedName ?? "FlowVoice" : "FlowVoice")
-        // Only after SwiftData confirms the save may we retire the recovery copy.
-        deliver(text, to: shouldInsert ? destination : nil, showRecent: true)
+            source: shouldInsert ? destination?.localizedName ?? "FlowVoice" : "FlowVoice", frames: frames,
+            progress: studio.english)
+        // Persist the source before asking a writing model to do anything.
         removeDraft(draft.id)
+        if let plan, creative || translating {
+            let request = makeRequest(record: record, plan: plan, live: studio.live)
+            if creative { try? history.saveResult(request.outline, for: draft.id, english: false, outline: true) }
+            if let target = destination, shouldInsert, translating, !draft.isConversation {
+                appState.recordingState = .enhancing
+                appState.statusMessage = "Translating locally…"
+                let focused = focusedField(target)
+                await generate(record, request: request, translate: true, compose: false)
+                guard !Task.isCancelled else { return }
+                let safe = target.isActive && focused != nil && focusedField(target) == focused
+                guard let current = try? history.recording(draft.id) else {
+                    resetSession()
+                    return
+                }
+                let result = current.english
+                deliver(result ?? original, to: result != nil && safe ? target : nil, showRecent: true)
+                if result == nil { notify("Original saved. Retry English from History.") }
+                return
+            }
+            deliver(text, to: nil, showRecent: true)
+            if (creative || reviewFirst) && !appState.isRecovering { edit(record) }
+            Task { await generate(record, request: request, translate: translating, compose: creative) }
+            return
+        }
+        deliver(text, to: shouldInsert ? destination : nil, showRecent: true)
     }
 
     private func finishCommand(_ samples: [Float]) {
@@ -721,6 +851,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func resetSession() {
         selectedText = nil
         recordingTarget = nil
+        pointTask?.cancel()
+        if let plan = appState.liveDraft?.plan, plan.purpose != .dictate { appState.studio.purpose = .dictate }
+        appState.studio.english = EnglishProgress()
+        appState.studio.points = []
+        appState.studio.live = MeetingNotes()
         appState.reset()
         hotkeyManager.syncRecording(false)
         statusItem?.button?.contentTintColor = nil

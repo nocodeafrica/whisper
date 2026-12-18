@@ -153,9 +153,10 @@ final class AppState {
     var commandIndex = 1
     var sheet: FlowSheet?
     var notice: String?
-    var language = SettingsManager.shared.language {
-        didSet { SettingsManager.shared.language = language }
+    var language: String {
+        didSet { settings.language = language }
     }
+    let studio: Studio
     var holdKey = SettingsManager.shared.customHotkey
     var tapKey = SettingsManager.shared.toggleHotkey
     var showDock = UserDefaults.standard.object(forKey: "showDock") as? Bool ?? true {
@@ -169,7 +170,9 @@ final class AppState {
         microphones.first(where: { $0.id == microphoneUID || (microphoneUID.isEmpty && $0.isDefault) })?.name
             ?? "System default"
     }
-    var canRecord: Bool { isModelLoaded && recordingState == .idle && !isModelDownloading }
+    var canRecord: Bool {
+        (isModelLoaded || SpeechPack.pack(language) != nil) && recordingState == .idle && !isModelDownloading
+    }
     var modelError: String?
     private let settings: SettingsManager
     var displayName: String {
@@ -227,6 +230,8 @@ final class AppState {
 
     init(settings: SettingsManager = .shared) {
         self.settings = settings
+        language = settings.language
+        studio = Studio(defaults: settings.defaults)
         preserveConversation = settings.preserveConversation
         displayName = settings.firstName
         waveformStyle = settings.waveformStyle

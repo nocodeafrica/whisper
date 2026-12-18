@@ -20,8 +20,10 @@ struct MenuBarView: FlowSurface {
                 app.closePopover()
                 if state.isRecording { app.finishRecording() } else { app.startDictation() }
             }.disabled(!state.canRecord && !state.isRecording)
-            action("Whisper \(state.selectedModel.title)", "cpu", "›") { models = true }
-                .popover(isPresented: $models) { ModelPicker(app: app, close: { models = false }).flowTheme() }
+            action(SpeechPack.pack(state.language)?.title ?? "Whisper \(state.selectedModel.title)", "cpu", "›") {
+                if SpeechPack.pack(state.language) == nil { models = true } else { app.settings(.languages) }
+            }
+            .popover(isPresented: $models) { ModelPicker(app: app, close: { models = false }).flowTheme() }
             Divider()
             Text("Recent dictations").font(.flow(12, .medium)).foregroundStyle(Flow.muted).padding(.horizontal, 9)
             let rows = store?.fetchRecent(limit: 3) ?? []
@@ -31,6 +33,7 @@ struct MenuBarView: FlowSurface {
             action(
                 state.liveDraft == nil ? "Show FlowVoice" : "Show live transcript", "arrow.up.left.and.arrow.down.right"
             ) { app.open(.home) }
+            action("Studio", "square.and.pencil", "⌘ 4") { app.open(.studio) }
             action("Open history", "clock.arrow.circlepath") { app.open(.history) }
             action(state.showDock ? "Hide floating recorder" : "Show floating recorder", "waveform") {
                 app.showWidget(!state.showDock)

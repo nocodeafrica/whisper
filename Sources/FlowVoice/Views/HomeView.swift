@@ -19,7 +19,9 @@ struct HomeView: FlowSurface {
                 }.frame(height: 101)
             }
             Recorder(app: app)
+            StudioBar(app: app)
             if let draft = state.liveDraft {
+                if draft.plan?.purpose == .meeting { MeetingPanel(app: app) }
                 LiveTranscriptView(app: app, draft: draft)
             }
             RecordingDrafts(app: app)
@@ -118,8 +120,12 @@ struct Recorder: FlowSurface {
                         state.isRecording ? Color(hex: "#FF6643") : state.canRecord ? Color(hex: "#50DF9B") : .orange
                     StatusDot(color: color).background(Circle().fill(color.opacity(0.14)).padding(-4)).padding(
                         .leading, 3)
-                    Text(state.canRecord ? "Ready to dictate" : state.statusMessage)
-                        .font(.flow(14, .medium)).lineLimit(1).help(state.statusMessage)
+                    Text(
+                        state.canRecord
+                            ? (state.studio.region.missing(state.language) ? "Speech pack needed" : "Ready to dictate")
+                            : state.statusMessage
+                    )
+                    .font(.flow(14, .medium)).lineLimit(1).help(state.statusMessage)
                     if state.isRecording, let start = state.recordingStartTime { RecordTimer(start: start) }
                     Spacer(minLength: 12)
                     if !busy { DevicePicker(app: app) }
@@ -142,12 +148,18 @@ struct Recorder: FlowSurface {
                                 ? "Preparing Whisper \(state.selectedModel.title)…" : state.statusMessage
                         )
                         .font(.flow(14, .medium)).lineLimit(1)
-                    } else if !state.isModelLoaded {
+                    } else if state.studio.region.missing(state.language) {
+                        Button("Set up language") { app.settings(.languages) }.buttonStyle(
+                            FlowButton(primary: true, record: true))
+                    } else if !state.isModelLoaded && SpeechPack.pack(state.language) == nil {
                         Button("Retry model") { app.changeModel(to: state.selectedModel) }
                             .buttonStyle(FlowButton(primary: true, record: true))
                     } else {
                         Button(action: app.startDictation) {
-                            Label("Start dictation", systemImage: "mic").labelStyle(.titleAndIcon)
+                            Label(
+                                state.studio.purpose == .dictate ? "Start dictation" : "Start recording",
+                                systemImage: "mic"
+                            ).labelStyle(.titleAndIcon)
                         }.buttonStyle(FlowButton(primary: true, record: true)).disabled(!state.canRecord)
                         Button {
                             app.open(.shortcuts)
@@ -200,7 +212,7 @@ struct DevicePicker: FlowSurface {
                         ? String(state.microphoneName.prefix(28)) + "…" : state.microphoneName
                 ).lineLimit(1).truncationMode(.middle)
             }.font(.flow(13))
-        }.flowMenu(indicator: true).disabled(state.isRecording)
+        }.flowMenu(indicator: true).disabled(state.isRecording || state.isProcessing)
     }
 }
 
@@ -209,14 +221,45 @@ struct LanguagePicker: FlowSurface {
     var body: some View {
         @Bindable var s = state
         Menu {
-            Picker("Language", selection: $s.language) {
-                ForEach(Flow.languages, id: \.0) { Text($0.1).tag($0.0) }
+            Picker("Whisper", selection: $s.language) {
+                ForEach(Flow.languages.filter { SpeechPack.pack($0.0) == nil && $0.0 != "sw" && $0.0 != "af" }, id: \.0)
+                { Text($0.1).tag($0.0) }
             }.pickerStyle(.inline)
+            Divider()
+            Section("South Africa") {
+                Picker("South Africa", selection: $s.language) {
+                    Text("Afrikaans" + (state.studio.region.missing("af-omni") ? " ↓" : "")).tag("af-omni")
+                    ForEach(SpeechPack.allCases.filter { $0 != .omni }.flatMap(\.languages), id: \.0) { item in
+                        Text(item.1 + (state.studio.region.missing(item.0) ? " ↓" : "")).tag(item.0)
+                    }
+                }.pickerStyle(.inline)
+            }
+            Section("More African languages · Experimental") {
+                Picker("East Africa", selection: $s.language) {
+                    ForEach(SpeechPack.omni.languages.filter { ["ny", "yao", "sw-omni"].contains($0.0) }, id: \.0) {
+                        item in
+                        Text(item.1 + (state.studio.region.missing(item.0) ? " ↓" : "")).tag(item.0)
+                    }
+                }.pickerStyle(.inline)
+            }
+            Menu("Other speech models") {
+                Picker("Speech model", selection: $s.language) {
+                    Text("Afrikaans · Whisper").tag("af")
+                    Text("Kiswahili · Whisper").tag("sw")
+                    ForEach(
+                        SpeechPack.omni.languages.filter {
+                            $0.0.hasSuffix("-omni") && $0.0 != "sw-omni" && $0.0 != "af-omni"
+                        }, id: \.0
+                    ) { Text($0.1 + " · Omni").tag($0.0) }
+                }.pickerStyle(.inline)
+            }
+            Divider()
+            Button("Languages & translation…") { app.settings(.languages) }
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: "globe")
                 Text(Flow.languageName(state.language))
             }.font(.flow(13))
-        }.flowMenu(indicator: true).disabled(state.isRecording)
+        }.flowMenu(indicator: true).disabled(state.isRecording || state.isProcessing)
     }
 }

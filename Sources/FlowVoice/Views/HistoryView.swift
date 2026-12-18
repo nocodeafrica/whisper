@@ -34,7 +34,7 @@ struct HistoryFilter {
         return rows.filter {
             (!pinned || $0.isPinned) && (source == nil || source == $0.source)
                 && (trimmed.isEmpty || $0.source.localizedStandardContains(trimmed)
-                    || $0.text.localizedStandardContains(trimmed))
+                    || $0.matches(trimmed))
         }.sorted { $0.date > $1.date }
     }
 }

@@ -2,6 +2,8 @@
 
 FlowVoice runs WhisperKit on an Apple silicon Mac with macOS 14 or later. Dictation, history, dictionary corrections and spoken punctuation work without an API key. Optional text cleanup and edits use Claude.
 
+For the private 3.2 build, see [Studio, African speech packs and English translation](docs/Studio.md). The following guide describes the public 3.1 release.
+
 ## Run the app
 
 1. Open FlowVoice. The main window, menu bar icon and floating recorder share the same dictation session.

@@ -15,6 +15,7 @@ struct TranscriptDraft: Codable, Identifiable, Equatable {
     let language: String
     let model: WhisperModel
     var parts: [TranscriptPart] = []
+    var plan: SessionPlan?
 
     var isConversation: Bool { cursor >= 60 * SpeechWindow.rate }
     var cursor: Int { parts.last?.end ?? 0 }
@@ -77,8 +78,10 @@ struct RecordingJournal {
     func audio(_ id: UUID) -> URL { folder(id).appending(path: "audio.pcm") }
     private func manifest(_ id: UUID) -> URL { folder(id).appending(path: "transcript.json") }
 
-    func begin(language: String, model: WhisperModel) throws -> (TranscriptDraft, RecordingAudio) {
-        let draft = TranscriptDraft(id: UUID(), date: Date(), language: language, model: model)
+    func begin(language: String, model: WhisperModel, plan: SessionPlan? = nil) throws -> (
+        TranscriptDraft, RecordingAudio
+    ) {
+        let draft = TranscriptDraft(id: UUID(), date: Date(), language: language, model: model, plan: plan)
         let dir = folder(draft.id)
         try FileManager.default.createDirectory(
             at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

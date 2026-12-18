@@ -11,14 +11,14 @@ struct MiniRecord: FlowSurface {
             } label: {
                 HStack(spacing: 9) {
                     AppBadge(name: record.appName, size: 27)
-                    Text(record.text).multilineTextAlignment(.leading).lineLimit(dark ? 2 : 1)
+                    Text(record.preferredText).multilineTextAlignment(.leading).lineLimit(dark ? 2 : 1)
                         .font(.flow(13)).frame(maxWidth: .infinity, alignment: .leading)
                 }.padding(7)
             }.buttonStyle(FlatButton(dark: dark))
             if record.status == .failed {
                 FlowIcon("arrow.clockwise", "Record again", size: 13, dark: dark, action: app.startDictation)
             }
-            CopyButton(text: record.text, dark: dark)
+            CopyButton(text: record.preferredText, dark: dark)
         }
     }
 }

@@ -3,6 +3,8 @@ import os.log
 
 final class HotkeyManager {
     // Callbacks (called on the main thread)
+    var canMark = false
+    var onMark: (() -> Void)?
     var onCancel: (() -> Void)?
 
     func syncRecording(_ active: Bool, command: Bool = false) {
@@ -164,6 +166,14 @@ final class HotkeyManager {
         // Our simulated Cmd+C must reach the editor without retriggering command mode.
         if type == .keyDown && keyCode == 8 && event.flags.contains(.maskCommand) && isCommandMode {
             return false
+        }
+
+        if canMark && isRecording && type == .keyDown && keyCode == 35
+            && event.flags.contains([.maskCommand, .maskShift]) {
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                DispatchQueue.main.async { [weak self] in self?.onMark?() }
+            }
+            return true
         }
 
         // Check PTT hotkey

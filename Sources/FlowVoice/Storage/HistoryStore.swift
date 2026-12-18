@@ -44,23 +44,70 @@ final class HistoryStore {
         return try context.fetchCount(FetchDescriptor(predicate: predicate)) > 0
     }
 
-    func saveRecording(_ draft: TranscriptDraft, text: String, enhanced: Bool, source: String) throws {
+    @discardableResult
+    func saveRecording(
+        _ draft: TranscriptDraft, text: String, enhanced: Bool, source: String, frames: [PointFrame] = [],
+        progress: EnglishProgress? = nil
+    ) throws -> TranscriptionRecord {
         guard draft.missing == 0, !text.isEmpty else { throw RecordingFailure.gaps }
-        if try containsRecording(draft.id) { return }
+        if let saved = try recording(draft.id) { return saved }
         let record = TranscriptionRecord(
             text: text, date: draft.date,
             duration: Double(draft.cursor) / Double(SpeechWindow.rate), wasEnhanced: enhanced, appName: source)
         record.id = draft.id
+        record.original = draft.text
+        record.spokenLanguage = draft.language
+        if let progress, !progress.translated.isEmpty, draft.text.hasPrefix(progress.prefix) {
+            record.pendingEnglish = try JSONEncoder().encode(progress)
+        }
+        record.studioPlan = try draft.plan.map { try JSONEncoder().encode($0) }
+        if !frames.isEmpty { record.visualNotes = try JSONEncoder().encode(frames) }
         context.insert(record)
         do {
             try context.save()
             saveFailed = false
             revision &+= 1
+            return record
         } catch {
             context.delete(record)
             saveFailed = true
             throw RecordingFailure.history
         }
+    }
+
+    func recording(_ id: UUID) throws -> TranscriptionRecord? {
+        let predicate = #Predicate<TranscriptionRecord> { $0.id == id }
+        return try context.fetch(FetchDescriptor<TranscriptionRecord>(predicate: predicate)).first
+    }
+
+    /// Derived output never replaces either the original or the user's edits.
+    func saveResult(_ result: String, for id: UUID, english: Bool, outline: Bool = false) throws {
+        guard let record = try recording(id), !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { throw RecordingFailure.history }
+        if english {
+            record.english = result
+            record.pendingEnglish = nil
+        } else {
+            record.studioOutput = result
+            record.outlineOnly = outline
+            record.checkedSteps = nil
+        }
+        do {
+            try context.save()
+            saveFailed = false
+            revision &+= 1
+        } catch {
+            context.rollback()
+            saveFailed = true
+            throw RecordingFailure.history
+        }
+    }
+
+    func toggleStep(_ step: String, in record: TranscriptionRecord) {
+        var steps = record.checkedSteps ?? []
+        if steps.contains(step) { steps.removeAll { $0 == step } } else { steps.append(step) }
+        record.checkedSteps = steps
+        save()
     }
 
     func fetchAll() -> [TranscriptionRecord] {
@@ -88,9 +135,7 @@ final class HistoryStore {
     func search(_ query: String) -> [TranscriptionRecord] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return fetchAll() }
-        let predicate = #Predicate<TranscriptionRecord> { $0.text.localizedStandardContains(trimmed) }
-        let matched = (try? context.fetch(FetchDescriptor<TranscriptionRecord>(predicate: predicate))) ?? []
-        return HistoryStore.sortedPinnedThenNewest(matched)
+        return fetchAll().filter { $0.matches(trimmed) }
     }
 
     func totalCount() -> Int {
@@ -116,6 +161,7 @@ final class HistoryStore {
     }
 
     func updateText(_ record: TranscriptionRecord, to newText: String) {
+        if record.original == nil { record.original = record.text }
         record.text = newText
         save()
     }
