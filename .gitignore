@@ -2,6 +2,7 @@
 .build/
 build/
 DerivedData/
+.wrangler/
 *.xcuserstate
 
 # Local Apple distribution files and Xcode state

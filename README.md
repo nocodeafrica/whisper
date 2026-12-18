@@ -2,7 +2,7 @@
 
 Dictate into a message, draft an email or follow a conversation as it turns into text. FlowVoice is a native Mac app that runs Whisper on Apple silicon.
 
-[**Explore FlowVoice**](https://nocodeafrica.github.io/whisper/) · **[Download FlowVoice 3.1 for Mac](https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg)** · [Release notes and checksum](https://github.com/nocodeafrica/whisper/releases/tag/v3.1.0) · [Setup guide](SETUP.md)
+[**Explore FlowVoice**](https://flow.ainative.ventures/) · **[Download FlowVoice 3.1 for Mac](https://github.com/nocodeafrica/whisper/releases/download/v3.1.0/FlowVoice-3.1.0-arm64.dmg)** · [Release notes and checksum](https://github.com/nocodeafrica/whisper/releases/tag/v3.1.0) · [Setup guide](SETUP.md)
 
 macOS 14 or later · Apple silicon (M1 or newer) · Developer ID signed and notarized by Apple
 
@@ -33,5 +33,7 @@ Optional Claude text cleanup and voice edits send text to Anthropic if you suppl
 ## Development
 
 Use Xcode and the pinned Swift packages. Run `swift test --disable-automatic-resolution -j 6` from this directory. See [local setup](SETUP.md) and [distribution](scripts/distribution/README.md).
+
+The public site lives in `site/`. If you have multiple Cloudflare accounts, set `CLOUDFLARE_ACCOUNT_ID` to the account that owns `ainative.ventures`. From the repository root, run `wrangler deploy --dry-run` to check the configuration and `wrangler deploy` to publish to `flow.ainative.ventures`. The installer is hosted separately on GitHub Releases.
 
 FlowVoice uses [WhisperKit](https://github.com/argmaxinc/WhisperKit) and [Geist](Sources/FlowVoice/Resources/Fonts/GEIST-OFL.txt). The download includes third-party notices.
