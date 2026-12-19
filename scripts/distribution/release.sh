@@ -63,6 +63,7 @@ notarize() {
     args=(--key "${NOTARY_KEY:?Provide a notary profile or API key file}" --key-id "${NOTARY_KEY_ID:?Missing API key ID}")
     if [[ -n "${NOTARY_ISSUER:-}" ]]; then args+=(--issuer "$NOTARY_ISSUER"); fi
   fi
+  if [[ "${NOTARY_DIRECT_UPLOAD:-0}" == 1 ]]; then args+=(--no-s3-acceleration); fi
   xcrun notarytool submit "$archive" "${args[@]}" --wait --output-format json > "$receipt"
   cat "$receipt"
   test "$(plutil -extract status raw "$receipt")" = Accepted
@@ -72,27 +73,25 @@ notarize() {
 
 sign_app() {
   sign --options runtime --entitlements Sources/FlowVoice/Resources/FlowVoice.entitlements "$app"
-  notarize_app
-}
-
-notarize_app() {
   verify_app "$app"
-  ditto -c -k --keepParent "$app" "$out/FlowVoice-submit.zip"
-  notarize "$out/FlowVoice-submit.zip" "$app" "$out/app-notary.json"
-  spctl --assess --type execute -vv "$app"
 }
 
 image() {
   verify_app "$app"
-  xcrun stapler validate "$app"
   swift scripts/distribution/background.swift "$out"
   "${DMGBUILD:-dmgbuild}" -s scripts/distribution/image.py -D "folder=$out" "FlowVoice" "$dmg"
-  verify_contents "$dmg"
+  verify_contents "$dmg" staging
 }
 
 sign_image() {
   sign --identifier com.flowvoice.app.dmg "$dmg"
   codesign --verify --verbose=2 "$dmg"
+  notarize_image
+}
+
+# Submit the outermost container once. Apple processes the signed app inside it.
+notarize_image() {
+  codesign --verify --strict --verbose=2 "$dmg"
   notarize "$dmg" "$dmg" "$out/dmg-notary.json"
 }
 
@@ -107,8 +106,9 @@ verify_contents() (
   test -f "$volume/.DS_Store"
   verify_app "$mounted"
   python3 scripts/prepare-fluid.py --verify "$mounted/Contents/Resources/FluidSpeechMini"
-  xcrun stapler validate "$mounted"
-  spctl --assess --type execute -vv "$mounted"
+  if [[ "${2:-public}" == public ]]; then
+    spctl --assess --type execute -vv "$mounted"
+  fi
   cmp "$mounted/Contents/MacOS/FlowVoice" "$app/Contents/MacOS/FlowVoice"
   hdiutil detach "$volume" >/dev/null
   trap - EXIT
@@ -129,10 +129,10 @@ case "${1:-all}" in
   build) build; stage ;;
   stage) stage ;;
   sign-app) sign_app ;;
-  notarize-app) notarize_app ;;
+  notarize-image) set_names; notarize_image ;;
   image) set_names; image ;;
   sign-image) set_names; sign_image ;;
   verify) set_names; verify_image "${2:-$dmg}" ;;
   all) build; stage; sign_app; set_names; image; sign_image; verify_image "$dmg" ;;
-  *) echo 'Expected build, stage, sign-app, notarize-app, image, sign-image, verify or all' >&2; exit 2 ;;
+  *) echo 'Expected build, stage, sign-app, image, sign-image, notarize-image, verify or all' >&2; exit 2 ;;
 esac

@@ -44,6 +44,20 @@ struct SpeechWindow {
         }
     }
 
+    // A click can trip the silence test even when the last pause has no speech.
+    // This only permits an extra context check, never automatic deletion of audio.
+    var possibleTrailingNoise: Bool {
+        guard !samples.isEmpty, samples.count <= Self.rate else { return false }
+        var active = 0
+        for i in stride(from: 0, to: samples.count, by: Self.frame) {
+            let level = Self.power(samples[i..<min(i + Self.frame, samples.count)])
+            if level > 0.0004 { return false }
+            if level >= 0.000025 { active += 1 }
+            if active > 1 { return false }
+        }
+        return true
+    }
+
     private static func power(_ frame: ArraySlice<Float>) -> Float {
         frame.reduce(Float(0)) { $0 + $1 * $1 } / Float(frame.count)
     }

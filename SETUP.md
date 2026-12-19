@@ -42,6 +42,22 @@ swift test --scratch-path .build/fluid-swift -j 6
 bash scripts/package-app.sh --stage-only
 ```
 
+### Optional offline checks
+
+The public speech tests read mono 16 kHz signed little-endian PCM files named `eng-*.pcm` from `FLOWVOICE_TEST_PCM_DIR`. Include the NCHLT English sample `eng-0127.pcm` (“listed buildings in the borders”) to exercise long recording, recovery and voice edits. The recordings are external test inputs and are never bundled with the app. To enable the negative-word check, set `FLOWVOICE_NEGATIVE_WAV` to a single 16 kHz mono WAV of “no” lasting about half a second.
+
+```sh
+export FLOWVOICE_TEST_PCM_DIR="/path/to/public-english"
+say -v Tessa -r 160 -o /tmp/flowvoice-no.wav --file-format=WAVE --data-format=LEI16@16000 'No.'
+FLOWVOICE_NEGATIVE_WAV=/tmp/flowvoice-no.wav FLOWVOICE_HOUR=1 \
+  FLOWVOICE_SNAPSHOTS=/tmp/flowvoice-snapshots \
+  swift test --scratch-path .build/fluid-swift -j 6
+```
+
+The hour check replays a five-word phrase and a pause 1,200 times. It checks the number of words, the journal cursor and missing ranges. Results on repeated speech do not measure conversational accuracy. The optional local writing test uses a separate `FLOWVOICE_STUDIO_FIXTURES` directory containing the local assistant under `ollama/models`.
+
+### Install a development build
+
 The staged app is at `.build/FlowVoice.app`. The script uses the local **FlowVoice Dev** signing identity when available. Ad hoc signatures can require new macOS permission grants.
 
 Finish any active dictation before installing. Installation archives the previous app as a timestamped ZIP, checks that archive, asks the installed copy to quit and verifies the replacement. The backup contains the app bundle. History, preferences, dictionary and models stay in their existing locations.

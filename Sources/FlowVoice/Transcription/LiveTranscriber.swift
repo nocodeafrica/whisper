@@ -43,12 +43,24 @@ struct LiveTranscriber {
             scanned = 0
         }
 
-        // Retry only missing ranges. Never decode successful ranges twice.
+        // Only retry gaps. For a faint ending, the preceding words can confirm
+        // silence, but we never replace or duplicate text already committed.
         for i in saved.parts.indices where saved.parts[i].text == nil {
             try Task.checkCancellation()
             let start = i == 0 ? 0 : saved.parts[i - 1].end
             let input = try RecordingAudio.read(file, from: start, count: saved.parts[i].end - start)
-            let result = try await decode(SpeechWindow(input, continuous: false), language: saved.language)
+            let window = SpeechWindow(input, continuous: false)
+            var context: (text: String, samples: [Float])?
+            if i > 0, i == saved.parts.count - 1, window.possibleTrailingNoise,
+                let prior = saved.parts[i - 1].text, !prior.isEmpty
+            {
+                let offset = i == 1 ? 0 : saved.parts[i - 2].end
+                let length = saved.parts[i].end - offset
+                if length <= SpeechWindow.limit {
+                    context = (prior, try RecordingAudio.read(file, from: offset, count: length))
+                }
+            }
+            let result = try await decode(window, language: saved.language, context: context)
             try Task.checkCancellation()
             if let result {
                 saved.parts[i].text = result.text
@@ -59,16 +71,26 @@ struct LiveTranscriber {
         return saved
     }
 
-    private func decode(_ window: SpeechWindow, language: String) async throws -> SpeechWindow.Decoded? {
+    private func decode(
+        _ window: SpeechWindow, language: String, context: (text: String, samples: [Float])? = nil
+    ) async throws -> SpeechWindow.Decoded? {
         if window.quiet {
             return .init(text: "", consumed: window.samples.count)
         }
         do {
             let output = try await decoder.recognize(window, language: language)
             guard output.consumed > 0 && output.consumed <= window.samples.count else { return nil }
-            // A voiced range without recognized words stays recoverable. A very
-            // short trailing breath should not block a finished transcript.
-            if output.text.isEmpty && window.samples.count >= SpeechWindow.rate / 2 { return nil }
+            if !output.text.isEmpty { return output }
+            // A short breath can be part of a pause. A thrown decoder error,
+            // sustained speech or a different contextual reading remains a gap.
+            guard window.possibleTrailingNoise else { return nil }
+            if window.samples.count < SpeechWindow.rate / 2 && context == nil { return output }
+            guard let context else { return nil }
+            let joined = try await decoder.recognize(SpeechWindow(context.samples, continuous: false), language: language)
+            let prior = context.text.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            guard !prior.isEmpty, joined.consumed == context.samples.count,
+                joined.text.lowercased().trimmingCharacters(in: .punctuationCharacters) == prior
+            else { return nil }
             return output
         } catch {
             try Task.checkCancellation()

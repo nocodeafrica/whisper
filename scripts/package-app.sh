@@ -63,7 +63,7 @@ build_stage() {
 	<key>CFBundleShortVersionString</key>
 	<string>${VERSION}</string>
 	<key>CFBundleVersion</key>
-	<string>6</string>
+	<string>7</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>LSUIElement</key>
@@ -98,8 +98,11 @@ fi
 
 codesign --verify --strict --deep "$STAGE"
 plutil -lint "$STAGE/Contents/Info.plist"
-test -f "$STAGE/Contents/Resources/FlowVoice_FlowVoice.bundle/Geist.ttf"
-python3 scripts/prepare-fluid.py --verify "$STAGE/Contents/Resources/FlowVoice_FlowVoice.bundle/FluidSpeechMini"
+# SwiftPM generates structured resource bundles on recent Apple toolchains.
+BUNDLE="$STAGE/Contents/Resources/FlowVoice_FlowVoice.bundle"
+if [[ -d "$BUNDLE/Contents/Resources" ]]; then BUNDLE="$BUNDLE/Contents/Resources"; fi
+test -f "$BUNDLE/Geist.ttf"
+python3 scripts/prepare-fluid.py --verify "$BUNDLE/FluidSpeechMini"
 if [[ "$MODE" == "--stage-only" ]]; then
   echo "==> Verified $STAGE"
   exit 0

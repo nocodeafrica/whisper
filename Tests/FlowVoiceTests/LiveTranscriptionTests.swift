@@ -368,4 +368,157 @@ final class LiveTranscriptionTests: XCTestCase {
         XCTAssertEqual(result.missing, 0)
         XCTAssertEqual(try journal.pending().first?.draft, result)
     }
+
+    @MainActor func testFullFluidPath() async throws {
+        let directoryPCM = try PublicSpeechFixture.directory()
+        let words = try PublicSpeechFixture.samples(in: directoryPCM, named: "eng-0127")
+        let phrase = words + [Float](repeating: 0, count: 3 * rate - words.count)
+        let input = TestInput()
+        let engine = TranscriptionEngine()
+        try await engine.loadModel()
+        let domain = "FlowVoiceProof." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        defaults.set("medium", forKey: "selectedModel")
+        defaults.set("zu", forKey: "language")
+        let app = AppDelegate(
+            dictionary: PersonalDictionary(directory: directory),
+            settings: SettingsManager(defaults: defaults), journal: journal, input: input, decoder: engine
+        )
+        let container = try ModelContainer(
+            for: TranscriptionRecord.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let history = HistoryStore(context: container.mainContext)
+        let state = app.appState
+        state.isModelLoaded = true
+        state.preserveConversation = true
+        state.studio.purpose = .dictate
+        state.attachStore(history)
+        app.beginRecording(mode: .dictation, target: nil)
+        let writer = try XCTUnwrap(input.sink)
+        for _ in 1...21 {
+            writer.append(phrase)
+            writer.flush()
+        }
+        for _ in 0..<600 {
+            if (state.liveDraft?.cursor ?? 0) >= 58 * rate { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let live = try XCTUnwrap(state.liveDraft)
+        XCTAssertEqual(live.language, "en")
+        XCTAssertEqual(live.model, .fluidMini)
+        XCTAssertGreaterThanOrEqual(live.cursor, 58 * rate)
+        XCTAssertEqual(live.missing, 0)
+        XCTAssertEqual(try journal.pending().first?.draft.cursor, live.cursor)
+        XCTAssertEqual(history.totalCount(), 0)
+        let time = ProcessInfo.processInfo.systemUptime
+        app.finishRecording()
+        app.finishRecording()
+        for _ in 0..<600 {
+            if history.totalCount() > 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let saved = try XCTUnwrap(history.fetchAll().first)
+        XCTAssertEqual(history.totalCount(), 1)
+        XCTAssertEqual(saved.duration, 63)
+        XCTAssertFalse(saved.wasEnhanced)
+        let terms = saved.text.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+        XCTAssertEqual(
+            terms,
+            Array(repeating: ["listed", "buildings", "in", "the", "borders"], count: 21).flatMap { $0 })
+        XCTAssertTrue(try journal.pending().isEmpty)
+        print(
+            "PATH seconds=63 live=\(live.cursor / rate) finalWords=\(terms.count) saved=\(history.totalCount()) finish=\(ProcessInfo.processInfo.systemUptime-time)"
+        )
+    }
+
+    func testRecoveryReplaysOnlyOldMissingAudio() async throws {
+        let fixture = try PublicSpeechFixture.directory()
+        let source = try PublicSpeechFixture.samples(in: fixture, named: "eng-0127")
+        let phrase = source + [Float](repeating: 0, count: 3 * rate - source.count)
+        let (draft, audio) = try journal.begin(language: "en", model: .medium)
+        audio.append(phrase)
+        audio.append(phrase)
+        audio.append(phrase)
+        audio.finish()
+        audio.flush()
+        var saved = draft
+        saved.parts = [.init(end: 3 * rate, text: "Already saved."), .init(end: 6 * rate, text: nil)]
+        try journal.commit(saved)
+        let journalAfterRestart = RecordingJournal(root: directory)
+        let pending = try XCTUnwrap(journalAfterRestart.pending().first)
+        let engine = TranscriptionEngine()
+        try await engine.loadModel()
+        let replay = try await LiveTranscriber(journal: journalAfterRestart, decoder: engine).run(
+            pending.draft, recorded: pending.samples
+        ) { _, _ in }
+        XCTAssertEqual(replay.parts.first?.text, "Already saved.")
+        XCTAssertEqual(replay.cursor, 9 * rate)
+        XCTAssertEqual(replay.missing, 0)
+        XCTAssertEqual(replay.parts.count, 3)
+        for part in replay.parts.dropFirst() {
+            XCTAssertEqual(
+                part.text?.lowercased().trimmingCharacters(in: .punctuationCharacters),
+                "listed buildings in the borders")
+        }
+        print("RECOVERY preservedFirst=1 repairedGap=1 decodedTail=1 gaps=\(replay.missing)")
+    }
+
+    func testTrailingUnclearWordStaysRecoverable() async throws {
+        struct Uncertain: SpeechDecoder {
+            let combined: String
+            func recognize(_ window: SpeechWindow, language: String) async throws -> SpeechWindow.Decoded {
+                .init(
+                    text: window.samples.count > SpeechWindow.rate ? combined : "",
+                    consumed: window.samples.count)
+            }
+        }
+        // Deliberately faint. An empty tail read alone does not settle a disagreement.
+        let (draft, audio) = try journal.begin(language: "en", model: .fluidMini)
+        write(audio, 8, seconds: 3)
+        audio.append([Float](repeating: 0.002, count: rate * 3 / 4))
+        audio.finish()
+        audio.flush()
+        var saved = draft
+        saved.parts = [
+            .init(end: 3 * rate, text: "I said."), .init(end: audio.snapshot.count, text: nil),
+        ]
+        try journal.commit(saved)
+        for (heard, gaps) in [("I said no", 1), ("I said", 0)] {
+            let replay = try await LiveTranscriber(journal: journal, decoder: Uncertain(combined: heard))
+                .run(saved, recorded: audio.snapshot.count) { _, _ in }
+            XCTAssertEqual(replay.missing, gaps)
+            XCTAssertEqual(replay.parts.first?.text, "I said.")
+        }
+    }
+
+    func testTrailingSpokenNegative() async throws {
+        guard let path = ProcessInfo.processInfo.environment["FLOWVOICE_NEGATIVE_WAV"] else {
+            throw XCTSkip("Set FLOWVOICE_NEGATIVE_WAV to a mono 16 kHz clip of the word no.")
+        }
+        let no = try PublicSpeechFixture.wav(URL(fileURLWithPath: path))
+        let peak = try XCTUnwrap(no.map { abs($0) }.max())
+        XCTAssertGreaterThan(peak, 0)
+        let directory = try PublicSpeechFixture.directory()
+        let prior = try PublicSpeechFixture.samples(in: directory, named: "eng-0127")
+        let engine = TranscriptionEngine()
+        try await engine.loadModel()
+        for amplitude: Float in [0.18, 0.035, 0.009] {
+            let (old, writer) = try journal.begin(language: "en", model: .fluidMini)
+            writer.append(prior)
+            writer.append(no.map { $0 * amplitude / peak } + [Float](repeating: 0, count: rate / 5))
+            writer.finish()
+            writer.flush()
+            var draft = old
+            draft.parts = [.init(end: prior.count, text: "Listed buildings in the borders.")]
+            try journal.commit(draft)
+            let result = try await LiveTranscriber(journal: journal, decoder: engine)
+                .run(draft, recorded: writer.snapshot.count) { _, _ in }
+            let last = result.parts.last?.text?.lowercased().trimmingCharacters(
+                in: .punctuationCharacters)
+            print("NEGATIVE peak=\(amplitude) heard=\(last ?? "recoverable")")
+            XCTAssertEqual(last, "no")
+        }
+    }
+
 }

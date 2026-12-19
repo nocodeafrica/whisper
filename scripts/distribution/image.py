@@ -1,4 +1,4 @@
-# Run by dmgbuild. Only the stapled app and an /Applications link go in the window.
+# Run by dmgbuild. Only the signed app and an /Applications link go in the window.
 from pathlib import Path
 
 folder = Path(defines["folder"])
