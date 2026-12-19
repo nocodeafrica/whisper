@@ -1,5 +1,4 @@
 import SwiftData
-import WhisperKit
 import XCTest
 
 @testable import FlowVoice
@@ -41,7 +40,7 @@ final class LiveTranscriptionTests: XCTestCase {
         let full = try XCTUnwrap(SpeechWindow.next(sound + sound, finishing: false))
         XCTAssertTrue(full.continuous)
         let words = ["we", " really", " really", " agree"].enumerated().map { i, word in
-            WordTiming(word: word, tokens: [i], start: Float(i) + 3, end: Float(i) + 4, probability: 1)
+            SpeechWindow.WordTiming(word: word, end: Float(i) + 4)
         }
         let part = full.aligned(text: "we really really agree", words: words)
         XCTAssertEqual(part.text, "we really really")
@@ -50,7 +49,7 @@ final class LiveTranscriptionTests: XCTestCase {
     }
 
     func testReconcilesForcedBoundaryButPreservesDeliberateRepetition() {
-        var draft = TranscriptDraft(id: UUID(), date: Date(), language: "en", model: .medium)
+        var draft = TranscriptDraft(id: UUID(), date: Date(), language: "en", model: .fluidMini)
         draft.parts = [
             .init(end: rate, text: "ask not what your", continuous: true),
             .init(end: 2 * rate, text: "What your country can do for you"),
@@ -64,7 +63,7 @@ final class LiveTranscriptionTests: XCTestCase {
     }
 
     func testHourOfBacklogUsesBoundedWindowsAndNoFinalReplay() async throws {
-        let (draft, audio) = try journal.begin(language: "en", model: .small)
+        let (draft, audio) = try journal.begin(language: "en", model: .fluidMini)
         for i in 0..<514 { write(audio, 1 + (i % 70)) }
         write(audio, 20, seconds: 2)
         audio.finish()
@@ -86,7 +85,7 @@ final class LiveTranscriptionTests: XCTestCase {
     }
 
     func testOneDecoderFailureDoesNotBlockLaterSectionsAndRetryOnlyReplaysGap() async throws {
-        let (draft, audio) = try journal.begin(language: "en", model: .small)
+        let (draft, audio) = try journal.begin(language: "en", model: .fluidMini)
         for id in 1...4 { write(audio, id) }
         audio.finish()
         audio.flush()
@@ -101,7 +100,7 @@ final class LiveTranscriptionTests: XCTestCase {
         let url = directory.appending(path: "recording.wav")
         try recovery.export(item, to: url)
         XCTAssertEqual((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize, item.samples * 2 + 44)
-        let reader = try AudioProcessor.loadAudioAsFloatArray(fromPath: url.path)
+        let reader = try PublicSpeechFixture.wav(url)
         XCTAssertEqual(reader.count, item.samples)
         let retry = Probe()
         let finished = try await LiveTranscriber(journal: recovery, decoder: retry).run(
@@ -114,7 +113,7 @@ final class LiveTranscriptionTests: XCTestCase {
     }
 
     func testCaptureContinuesWhileDecodingAndFinishDrainsSubsecondTail() async throws {
-        let (draft, audio) = try journal.begin(language: "en", model: .small)
+        let (draft, audio) = try journal.begin(language: "en", model: .fluidMini)
         let probe = Probe()
         write(audio, 1)
         let result = try await LiveTranscriber(journal: journal, decoder: probe).run(draft, live: audio) { value, _ in
@@ -136,7 +135,7 @@ final class LiveTranscriptionTests: XCTestCase {
         if let parent = ProcessInfo.processInfo.environment[key] {
             // Intentionally leave the writer open and bypass normal termination.
             let store = RecordingJournal(root: URL(fileURLWithPath: parent))
-            let (draft, audio) = try store.begin(language: "en", model: .small)
+            let (draft, audio) = try store.begin(language: "en", model: .fluidMini)
             write(audio, 1)
             _ = try await LiveTranscriber(journal: store, decoder: Probe()).run(draft, live: audio) { _, _ in
                 self.write(audio, 2, seconds: 2)
@@ -172,7 +171,7 @@ final class LiveTranscriptionTests: XCTestCase {
     }
 
     func testBrokenInputDoesNotSpliceLaterSamplesIntoRecovery() async throws {
-        let (draft, audio) = try journal.begin(language: "en", model: .small)
+        let (draft, audio) = try journal.begin(language: "en", model: .fluidMini)
         write(audio, 1, seconds: 3)
         audio.inputDidFail()
         write(audio, 2, seconds: 2)
@@ -191,7 +190,7 @@ final class LiveTranscriptionTests: XCTestCase {
     }
 
     func testWriterOverloadFailsVisiblyAndRetainsAcceptedAudio() async throws {
-        let (draft, audio) = try journal.begin(language: "en", model: .small)
+        let (draft, audio) = try journal.begin(language: "en", model: .fluidMini)
         write(audio, 1, seconds: 3)
         audio.append([Float](repeating: 0.2, count: rate * 11))
         audio.finish()
@@ -205,7 +204,7 @@ final class LiveTranscriptionTests: XCTestCase {
     }
 
     @MainActor func testHistoryCommitIsIdempotentAndCleanupSurvivesRestart() async throws {
-        let (draft, audio) = try journal.begin(language: "en", model: .small)
+        let (draft, audio) = try journal.begin(language: "en", model: .fluidMini)
         write(audio, 3)
         audio.finish()
         audio.flush()
@@ -315,15 +314,17 @@ final class LiveTranscriptionTests: XCTestCase {
         guard ProcessInfo.processInfo.environment["FLOWVOICE_HOUR"] == "1" else {
             throw XCTSkip("Opt in with FLOWVOICE_HOUR=1 for 60 repetitions of a one-minute spoken recording.")
         }
-        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let clip = try AudioProcessor.loadAudioAsFloatArray(
-            fromPath: repo.appending(path: ".build/checkouts/WhisperKit/Tests/WhisperKitTests/Resources/ted_60.m4a")
-                .path)
-        XCTAssertEqual(clip.count, 60 * rate)
+        let fixture = try PublicSpeechFixture.directory()
+        let source = try PublicSpeechFixture.samples(in: fixture, named: "eng-0127")
+        XCTAssertFalse(source.isEmpty)
+        // 20 complete five-word phrases per minute with a natural pause, no clipped words.
+        let pause = 3 * rate - source.count
+        guard pause > 0 else { return XCTFail("Expected eng-0127 to be shorter than three seconds.") }
+        let phrase = source + [Float](repeating: 0, count: pause)
+        let clip = Array(repeating: phrase, count: 20).flatMap { $0 }
         let engine = TranscriptionEngine()
-        try await engine.loadModel(.small)
-        let (draft, audio) = try journal.begin(language: "en", model: .small)
+        try await engine.loadModel()
+        let (draft, audio) = try journal.begin(language: "en", model: .fluidMini)
         let clock = ProcessInfo.processInfo.systemUptime
         var secondsToFirst: TimeInterval?
         var stoppedAt: TimeInterval?
@@ -360,7 +361,10 @@ final class LiveTranscriptionTests: XCTestCase {
             "HOUR seconds=\(result.cursor/rate) chunks=\(result.parts.count) words=\(result.text.split(whereSeparator:\.isWhitespace).count) gaps=\(result.missing) elapsed=\(now-clock) finish=\(now-stop)"
         )
         XCTAssertEqual(result.cursor, 3600 * rate)
-        XCTAssertGreaterThan(result.text.split(whereSeparator: \.isWhitespace).count, 6000)
+        let words = result.text.lowercased().split(whereSeparator: { !$0.isLetter })
+        XCTAssertEqual(words.filter { $0 == "listed" }.count, 1200)
+        XCTAssertEqual(words.filter { $0 == "borders" }.count, 1200)
+        XCTAssertEqual(words.count, 6000)
         XCTAssertEqual(result.missing, 0)
         XCTAssertEqual(try journal.pending().first?.draft, result)
     }

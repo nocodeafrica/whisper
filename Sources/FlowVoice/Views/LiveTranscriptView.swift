@@ -107,6 +107,8 @@ struct RecordingDrafts: FlowSurface {
                                 "\(item.draft.date.formatted(date:.abbreviated,time:.shortened))  ·  \(Flow.duration(item.duration))"
                             )
                             .font(.flow(13, .semibold))
+                            Text("\(Flow.languageName(item.draft.language)) · \(item.draft.model == .fluidMini ? "Fluid Speech Mini" : "Earlier recording")")
+                                .font(.flow(12)).foregroundStyle(Flow.muted)
                             if item.hasText {
                                 Text(item.draft.text).font(.flow(13)).lineLimit(2).foregroundStyle(Flow.text)
                                     .textSelection(.enabled)
@@ -127,11 +129,10 @@ struct RecordingDrafts: FlowSurface {
                         if item.hasText { CopyButton(text: item.draft.text) }
                         Button(item.draft.missing > 0 ? "Retry" : "Finish") { app.retry(item) }
                             .buttonStyle(FlowButton(primary: true))
-                            .disabled(!state.canRecord || item.samples == 0)
-                            .help(
-                                "Finish on this Mac with "
-                                    + (SpeechPack.pack(item.draft.language)?.title
-                                        ?? "Whisper \(state.selectedModel.title)"))
+                            .disabled(!state.canRecord || item.samples == 0 || !item.draft.canResumeWithFluid)
+                            .help(item.draft.canResumeWithFluid
+                                  ? "Finish with Fluid Speech Mini"
+                                  : "This recording uses a language Fluid Speech Mini cannot transcribe. Export its audio to continue elsewhere.")
                         Menu {
                             Button("Export audio…", systemImage: "waveform") { app.exportRecording(item) }.disabled(
                                 item.samples == 0)

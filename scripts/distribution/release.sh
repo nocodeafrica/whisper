@@ -2,21 +2,21 @@
 # Public distribution is separate from the developer installation in package-app.sh.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-out="$PWD/.build/distribution"
+out="${FLOWVOICE_DISTRIBUTION_DIR:-$PWD/.build/distribution}"
 derived="$out/Xcode"
 product="$derived/Build/Products/Release/FlowVoice.app"
 app="$out/FlowVoice.app"
 mkdir -p "$out"
 
 build() {
+  python3 scripts/prepare-fluid.py
   xcodebuild -project FlowVoice.xcodeproj -scheme FlowVoice -configuration Release \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" -jobs 6 \
-    -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile \
-    -skipPackageUpdates CODE_SIGNING_ALLOWED=NO ENABLE_HARDENED_RUNTIME=YES \
+    CODE_SIGNING_ALLOWED=NO ENABLE_HARDENED_RUNTIME=YES \
     ONLY_ACTIVE_ARCH=YES ARCHS=arm64 build
 }
 
-# Add the licenses from exactly the packages used by this build, before signing.
+# Verify the bundled model and its notices before signing.
 stage() {
   test -x "$product/Contents/MacOS/FlowVoice"
   test -f "$product/Contents/Resources/Geist.ttf"
@@ -25,18 +25,8 @@ stage() {
     mv "$app" "$(mktemp -d "$out/previous.XXXXXX")/FlowVoice.app"
   fi
   ditto "$product" "$app"
-  local notices="$app/Contents/Resources/Third Party Notices"
-  mkdir -p "$notices"
-  local source document
-  for source in "$derived"/SourcePackages/checkouts/*; do
-    for document in "$source"/LICENSE "$source"/LICENSE.txt "$source"/NOTICE.txt; do
-      if [[ -f "$document" ]]; then
-        cp "$document" "$notices/$(basename "$source")-$(basename "$document")"
-      fi
-    done
-  done
-  test -f "$notices/WhisperKit-LICENSE"
-  test -f "$notices/swift-transformers-LICENSE"
+  python3 scripts/prepare-fluid.py --verify "$app/Contents/Resources/FluidSpeechMini"
+  test -f "$app/Contents/Resources/GEIST-OFL.txt"
 }
 
 set_names() {
@@ -116,6 +106,7 @@ verify_contents() (
   test "$(readlink "$volume/Applications")" = /Applications
   test -f "$volume/.DS_Store"
   verify_app "$mounted"
+  python3 scripts/prepare-fluid.py --verify "$mounted/Contents/Resources/FluidSpeechMini"
   xcrun stapler validate "$mounted"
   spctl --assess --type execute -vv "$mounted"
   cmp "$mounted/Contents/MacOS/FlowVoice" "$app/Contents/MacOS/FlowVoice"

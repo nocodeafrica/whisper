@@ -2,7 +2,6 @@ import SwiftUI
 
 struct MenuBarView: FlowSurface {
     let app: AppDelegate
-    @State private var models = false
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
@@ -20,10 +19,9 @@ struct MenuBarView: FlowSurface {
                 app.closePopover()
                 if state.isRecording { app.finishRecording() } else { app.startDictation() }
             }.disabled(!state.canRecord && !state.isRecording)
-            action(SpeechPack.pack(state.language)?.title ?? "Whisper \(state.selectedModel.title)", "cpu", "›") {
-                if SpeechPack.pack(state.language) == nil { models = true } else { app.settings(.languages) }
+            action("Fluid Speech Mini · English", "waveform", state.isModelLoaded ? "Ready" : state.isModelLoading ? "Loading…" : "Setup") {
+                app.settings(.transcription)
             }
-            .popover(isPresented: $models) { ModelPicker(app: app, close: { models = false }).flowTheme() }
             Divider()
             Text("Recent dictations").font(.flow(12, .medium)).foregroundStyle(Flow.muted).padding(.horizontal, 9)
             let rows = store?.fetchRecent(limit: 3) ?? []

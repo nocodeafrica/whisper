@@ -1,5 +1,4 @@
 import Foundation
-import WhisperKit
 
 /// Offsets throughout the live path are integer positions in one 16 kHz mono stream.
 struct SpeechWindow {
@@ -13,7 +12,7 @@ struct SpeechWindow {
     let quiet: Bool
 
     /// Prefer a pause. For uninterrupted speech use the final second as context
-    /// and let Whisper's word alignments decide where the next window begins.
+    /// and let the decoder’s word boundaries decide where the next window begins.
     static func next(_ audio: [Float], finishing: Bool) -> Self? {
         guard !audio.isEmpty else { return nil }
         if finishing && audio.count <= limit { return Self(audio, continuous: false) }
@@ -49,6 +48,11 @@ struct SpeechWindow {
         frame.reduce(Float(0)) { $0 + $1 * $1 } / Float(frame.count)
     }
 
+    struct WordTiming {
+        let word: String
+        let end: Float
+    }
+
     struct Decoded {
         let text: String
         let consumed: Int
@@ -58,7 +62,7 @@ struct SpeechWindow {
         let all = Decoded(text: text.trimmingCharacters(in: .whitespacesAndNewlines), consumed: samples.count)
         guard continuous, words.count >= 2 else { return all }
         let last = Float(samples.count) / Float(Self.rate) - 0.8
-        // Never guess a time from a token count. Older models may omit alignment.
+        // Never guess a time from a token count. Keep the whole output if no safe boundary exists.
         guard
             let i = words.indices.dropLast().last(where: {
                 words[$0].end.isFinite && words[$0].end >= 3 && words[$0].end <= last

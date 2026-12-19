@@ -54,7 +54,7 @@ final class TextFormatter {
                 let before = result[result.startIndex..<range.lowerBound]
                     .trimmingCharacters(in: .whitespaces)
 
-                // Whisper often inserts a full stop just before and after the command.
+                // A recognizer can insert a full stop just before and after the command.
                 // Skip trailing punctuation before looking for the preceding thought.
                 let thought = before.trimmingCharacters(in: CharacterSet(charactersIn: ".!? ").union(.whitespacesAndNewlines))
                 let keep = thought.lastIndex(where: { ".!?".contains($0) }).map { String(thought[...$0]) } ?? ""

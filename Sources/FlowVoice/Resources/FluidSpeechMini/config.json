@@ -1,0 +1,17 @@
+{
+  "name": "Fluid Speech Mini",
+  "version": "1.1.0",
+  "license": "CC-BY-4.0",
+  "language": "en",
+  "minimum_os": {
+    "iOS": "18.0",
+    "macOS": "15.0"
+  },
+  "audio": {
+    "sample_rate": 16000,
+    "window_seconds": 15
+  },
+  "vocabulary": "parakeet_vocab.json",
+  "vocab_size": 8192,
+  "blank_id": 8192
+}

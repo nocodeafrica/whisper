@@ -70,7 +70,6 @@ private struct Sidebar: FlowSurface {
     let app: AppDelegate
     let compact: Bool
     let toggle: () -> Void
-    @State private var modelPickerOpen = false
     var body: some View {
         GeometryReader { geometry in
             let roomy = geometry.size.height >= 690
@@ -100,43 +99,25 @@ private struct Sidebar: FlowSurface {
                 ForEach(FlowPage.allCases.suffix(3)) { link($0, roomy) }
                 Divider().padding(.vertical, roomy ? 15 : 8)
                 Button {
-                    if SpeechPack.pack(state.language) != nil {
-                        app.settings(.languages)
-                    } else {
-                        modelPickerOpen = true
-                    }
+                    app.settings(.transcription)
                 } label: {
                     HStack(spacing: 9) {
-                        Image(systemName: "cpu").font(.system(size: 17)).foregroundStyle(Flow.text)
+                        Image(systemName: "waveform").font(.system(size: 17)).foregroundStyle(Flow.text)
                             .frame(width: 34, height: 34).background(.white, in: RoundedRectangle(cornerRadius: 9))
                             .shadow(color: .black.opacity(0.07), radius: 2, y: 1)
                         if !compact {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(SpeechPack.pack(state.language)?.title ?? "Whisper \(state.selectedModel.title)")
-                                    .font(.flow(13, .semibold)).lineLimit(1)
-                                    .minimumScaleFactor(0.85)
+                                Text("Fluid Speech Mini").font(.flow(13, .semibold)).lineLimit(1)
                                 HStack(spacing: 6) {
-                                    StatusDot(
-                                        color: state.isModelLoaded && !state.studio.region.missing(state.language)
-                                            ? Flow.green : Flow.orange)
-                                    Text(
-                                        state.studio.region.missing(state.language)
-                                            ? "Setup needed"
-                                            : state.isModelLoaded
-                                                ? "On device" : state.isModelDownloading ? "Loading…" : "Unavailable"
-                                    )
-                                    .font(.flow(11.5)).foregroundStyle(Flow.muted)
+                                    StatusDot(color: state.isModelLoaded ? Flow.green : Flow.orange)
+                                    Text(state.isModelLoaded ? "English · On device" : state.isModelLoading ? "Loading…" : "Unavailable")
+                                        .font(.flow(11.5)).foregroundStyle(Flow.muted)
                                 }
                             }
                             Spacer(minLength: 0)
-                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 11)).foregroundStyle(
-                                Flow.muted)
                         }
                     }.padding(8).frame(maxWidth: .infinity)
-                }.buttonStyle(FlatButton()).accessibilityLabel("Choose model")
-                    .popover(isPresented: $modelPickerOpen, arrowEdge: .trailing) {
-                        ModelPicker(app: app, close: { modelPickerOpen = false }).flowTheme()
-                    }
+                }.buttonStyle(FlatButton()).accessibilityLabel("Speech status")
                     .padding(.bottom, roomy ? 15 : 9)
             }.padding(.horizontal, 15)
         }

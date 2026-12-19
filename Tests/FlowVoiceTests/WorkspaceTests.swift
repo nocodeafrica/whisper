@@ -1,6 +1,5 @@
 import SwiftData
 import SwiftUI
-import WhisperKit
 import XCTest
 
 @testable import FlowVoice
@@ -103,20 +102,13 @@ final class WorkspaceTests: XCTestCase {
     }
 
     func testLocalSpeechFixture() async throws {
-        guard ProcessInfo.processInfo.environment["FLOWVOICE_SPEECH_TEST"] == "1" else {
-            throw XCTSkip("Opt in with FLOWVOICE_SPEECH_TEST=1 on a Mac with the Small model installed.")
-        }
-        _ = try XCTUnwrap(TranscriptionEngine.localFolder(for: .small))
+        let fixture = try PublicSpeechFixture.directory()
         let engine = TranscriptionEngine()
-        try await engine.loadModel(.small)
-        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let samples = try AudioProcessor.loadAudioAsFloatArray(
-            fromPath: repo.appending(path: ".build/checkouts/WhisperKit/Tests/WhisperKitTests/Resources/jfk.wav").path)
-        let raw = try await engine.transcribe(audioSamples: samples, language: "auto")
-        XCTAssertTrue(raw.lowercased().contains("country"))
-        XCTAssertTrue(raw.lowercased().contains("ask"))
-        let empty = try await engine.transcribe(audioSamples: [])
+        try await engine.loadModel()
+        let samples = try PublicSpeechFixture.samples(in: fixture, named: "eng-0127")
+        let raw = try await engine.transcribe(audioSamples: samples, language: "en")
+        XCTAssertEqual(raw.lowercased().trimmingCharacters(in: .punctuationCharacters), "listed buildings in the borders")
+        let empty = try await engine.transcribe(audioSamples: [], language: "en")
         XCTAssertEqual(empty, "")
     }
 
@@ -188,8 +180,6 @@ final class WorkspaceTests: XCTestCase {
             state.page = page
             try await render(WorkspaceView(app: app), page.rawValue)
         }
-        state.settingsTab = .languages
-        try await render(WorkspaceView(app: app), "Languages")
         state.settingsTab = .assistant
         try await render(WorkspaceView(app: app), "Assistant", 826, 590)
         state.page = .studio
@@ -230,7 +220,7 @@ final class WorkspaceTests: XCTestCase {
         state.currentTranscript = "The new FlowVoice window is ready."
         state.audioLevel = 0.76
         try await render(DockWidget(app: app), "Recording", 272, 78)
-        var draft = TranscriptDraft(id: UUID(), date: Date(), language: "en", model: .small)
+        var draft = TranscriptDraft(id: UUID(), date: Date(), language: "en", model: .fluidMini)
         draft.parts = [
             .init(end: SpeechWindow.rate * 4, text: "We’ve scheduled the design review for Friday morning."),
             .init(

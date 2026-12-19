@@ -27,8 +27,7 @@ enum FlowPage: String, CaseIterable, Identifiable {
 
 enum SettingsTab: String, CaseIterable {
     case general = "General"
-    case transcription = "Transcription"
-    case languages = "Languages"
+    case transcription = "Speech"
     case assistant = "Assistant"
     case enhancement = "Enhancement"
 }
@@ -50,10 +49,6 @@ enum FlowSheet: Identifiable {
     }
 }
 
-extension WhisperModel {
-    var title: String { displayName.components(separatedBy: " (")[0] }
-    var size: String { displayName.components(separatedBy: " (")[1].replacingOccurrences(of: ")", with: "") }
-}
 extension CustomHotkey {
     var keyLabel: String { keyCode == 63 && isModifierOnly ? "fn" : shortLabel }
     func conflicts(with other: Self) -> Bool {
@@ -79,7 +74,12 @@ enum Flow {
             ("en", "English"), ("auto", "Auto-detect"), ("fr", "French"), ("de", "German"),
             ("it", "Italian"), ("ja", "Japanese"), ("ko", "Korean"), ("pt", "Portuguese"),
             ("es", "Spanish"), ("zh", "Chinese"), ("af", "Afrikaans"), ("sw", "Kiswahili"),
-        ] + SpeechPack.allCases.flatMap(\.languages)
+        ]
+            + [("zu", "isiZulu"), ("xh", "isiXhosa"), ("nr", "isiNdebele"), ("ss", "siSwati"),
+               ("nso", "Sepedi"), ("st", "Sesotho"), ("tn", "Setswana"), ("ts", "Xitsonga"), ("ve", "Tshivenda"),
+               ("ny", "Chichewa"), ("yao", "Chiyao"), ("zu-omni", "isiZulu"), ("xh-omni", "isiXhosa"),
+               ("nso-omni", "Sepedi"), ("tn-omni", "Setswana"), ("ts-omni", "Xitsonga"),
+               ("sw-omni", "Kiswahili"), ("af-omni", "Afrikaans")]
     static func languageName(_ code: String) -> String { languages.first(where: { $0.0 == code })?.1 ?? code }
 
     static func registerFont() {

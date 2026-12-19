@@ -4,10 +4,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-RELEASE="$ROOT/.build/release"
+RELEASE="$ROOT/.build/fluid-swift/release"
 STAGE="$ROOT/.build/FlowVoice.app"
 APP="/Applications/FlowVoice.app"
-VERSION="3.2.0"
+VERSION="3.3.0"
 MODE="${1:-build-and-install}"
 case "$MODE" in
   --stage-only|--install-staged|build-and-install) ;;
@@ -17,7 +17,8 @@ esac
 cd "$ROOT"
 build_stage() {
   echo "==> Building release"
-  swift build -c release --disable-automatic-resolution -j 6
+  python3 scripts/prepare-fluid.py
+  swift build --scratch-path .build/fluid-swift -c release -j 6
 
   echo "==> Rendering icon"
   ICON_PNG="$ROOT/.build/AppIcon-1024.png"
@@ -37,9 +38,7 @@ build_stage() {
   mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
   cp "$RELEASE/FlowVoice" "$STAGE/Contents/MacOS/FlowVoice"
   cp "$ROOT/.build/AppIcon.icns" "$STAGE/Contents/Resources/AppIcon.icns"
-  for b in "$RELEASE"/*.bundle; do
-    cp -R "$b" "$STAGE/Contents/Resources/"
-  done
+  cp -R "$RELEASE/FlowVoice_FlowVoice.bundle" "$STAGE/Contents/Resources/"
   printf 'APPL????' > "$STAGE/Contents/PkgInfo"
 
   cat > "$STAGE/Contents/Info.plist" <<PLIST
@@ -64,9 +63,9 @@ build_stage() {
 	<key>CFBundleShortVersionString</key>
 	<string>${VERSION}</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>14.0</string>
+	<string>15.0</string>
 	<key>LSUIElement</key>
 	<false/>
 	<key>NSMicrophoneUsageDescription</key>
@@ -100,6 +99,7 @@ fi
 codesign --verify --strict --deep "$STAGE"
 plutil -lint "$STAGE/Contents/Info.plist"
 test -f "$STAGE/Contents/Resources/FlowVoice_FlowVoice.bundle/Geist.ttf"
+python3 scripts/prepare-fluid.py --verify "$STAGE/Contents/Resources/FlowVoice_FlowVoice.bundle/FluidSpeechMini"
 if [[ "$MODE" == "--stage-only" ]]; then
   echo "==> Verified $STAGE"
   exit 0

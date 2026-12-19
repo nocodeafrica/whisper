@@ -16,3 +16,6 @@ xcuserdata/
 
 # macOS
 .DS_Store
+
+# Public Core ML weights are pinned by scripts/fluid-model.json
+Sources/FlowVoice/Resources/FluidSpeechMini/*.mlmodelc/

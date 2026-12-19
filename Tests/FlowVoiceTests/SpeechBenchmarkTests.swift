@@ -1,65 +1,70 @@
-import WhisperKit
+import AVFoundation
 import XCTest
 
 @testable import FlowVoice
 
-final class SpeechBenchmarkTests: XCTestCase {
-    func testModelSpeed() async throws {
-        guard let requested = ProcessInfo.processInfo.environment["FLOWVOICE_BENCHMARK"] else {
-            throw XCTSkip("Opt in with FLOWVOICE_BENCHMARK=small,medium after downloading the models.")
+/// Public fixture format is signed little-endian 16-bit mono PCM at 16 kHz.
+enum PublicSpeechFixture {
+    static func directory() throws -> URL {
+        guard let path = ProcessInfo.processInfo.environment["FLOWVOICE_TEST_PCM_DIR"] else {
+            throw XCTSkip("Set FLOWVOICE_TEST_PCM_DIR to the public 16 kHz PCM fixture directory.")
         }
-        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appending(path: ".build/checkouts/WhisperKit/Tests/WhisperKitTests/Resources")
-        let clip = try AudioProcessor.loadAudioAsFloatArray(fromPath: folder.appending(path: "ted_60.m4a").path)
-        let short = try AudioProcessor.loadAudioAsFloatArray(fromPath: folder.appending(path: "jfk.wav").path)
-        for name in requested.split(separator: ",") {
-            let model = try XCTUnwrap(WhisperModel(rawValue: String(name)))
-            _ = try XCTUnwrap(TranscriptionEngine.localFolder(for: model))
-            let engine = TranscriptionEngine()
-            let loading = ProcessInfo.processInfo.systemUptime
-            try await engine.loadModel(model)
-            let loaded = ProcessInfo.processInfo.systemUptime - loading
-            let rate = Double(SpeechWindow.rate)
-            for (index, samples) in [short, clip].enumerated() {
-                var elapsed: [Double] = []
-                var cursor = 0
-                var draft = TranscriptDraft(id: UUID(), date: Date(), language: "en", model: model)
-                var text: [String] = []
-                var behind = 0.0
-                let started = ProcessInfo.processInfo.systemUptime
-                while cursor < samples.count {
-                    let limit = min(cursor + SpeechWindow.limit, samples.count)
-                    let next = try XCTUnwrap(
-                        SpeechWindow.next(Array(samples[cursor..<limit]), finishing: limit == samples.count))
-                    let before = ProcessInfo.processInfo.systemUptime
-                    let decoded = try await engine.recognize(next, language: "en")
-                    let seconds = ProcessInfo.processInfo.systemUptime - before
-                    elapsed.append(seconds)
-                    XCTAssertGreaterThan(decoded.consumed, 0)
-                    XCTAssertLessThanOrEqual(decoded.consumed, next.samples.count)
-                    cursor += decoded.consumed
-                    draft.parts.append(TranscriptPart(end: cursor, text: decoded.text, continuous: next.continuous))
-                    text.append(draft.phrase(at: draft.parts.count - 1))
-                    if seconds > Double(decoded.consumed) / rate { behind += 1 }
-                }
-                let runTime = ProcessInfo.processInfo.systemUptime - started
-                let audioTime = Double(samples.count) / rate
-                let transcript = text.joined(separator: " ").lowercased()
-                print(
-                    "BENCH \(model.rawValue) load=\(loaded) audio=\(audioTime) decode=\(runTime) factor=\(audioTime/runTime) chunks=\(elapsed.count) worst=\(elapsed.max() ?? 0) slower=\(behind) last=\(elapsed.last ?? 0) words=\(transcript.split(separator:" ").count)"
-                )
-                XCTAssertEqual(cursor, samples.count)
-                if index == 0 {
-                    print("Boundary check: \(text)")
-                    XCTAssertFalse(transcript.contains("what your what your"))
-                    XCTAssertTrue(transcript.contains("country"))
-                    XCTAssertTrue(transcript.contains("ask"))
-                } else {
-                    XCTAssertGreaterThan(text.count, 6)
-                    XCTAssertGreaterThan(transcript.split(separator: " ").count, 60)
-                }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    static func samples(in directory: URL, named name: String) throws -> [Float] {
+        let data = try Data(contentsOf: directory.appendingPathComponent(name + ".pcm"))
+        guard data.count.isMultiple(of: 2) else { throw CocoaError(.fileReadCorruptFile) }
+        return stride(from: 0, to: data.count, by: 2).map { i in
+            let bits = UInt16(data[i]) | (UInt16(data[i + 1]) << 8)
+            return Float(Int16(bitPattern: bits)) / 32768
+        }
+    }
+
+    static func wav(_ url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        guard file.processingFormat.sampleRate == Double(SpeechWindow.rate),
+            file.processingFormat.channelCount == 1,
+            let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))
+        else { throw CocoaError(.fileReadCorruptFile) }
+        try file.read(into: buffer)
+        guard let channel = buffer.floatChannelData?[0] else { throw CocoaError(.fileReadCorruptFile) }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+    }
+}
+
+final class SpeechBenchmarkTests: XCTestCase {
+    func testFluidPublicSpeechBenchmark() async throws {
+        let folder = try PublicSpeechFixture.directory()
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "pcm" && $0.lastPathComponent.hasPrefix("eng-") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        XCTAssertFalse(files.isEmpty, "Public English PCM fixtures are required.")
+        let engine = TranscriptionEngine()
+        let loadStart = ProcessInfo.processInfo.systemUptime
+        try await engine.loadModel()
+        let loadTime = ProcessInfo.processInfo.systemUptime - loadStart
+        var report = "clip\taudio_seconds\tdecode_seconds\ttext\n"
+        for file in files {
+            let name = file.deletingPathExtension().lastPathComponent
+            let samples = try PublicSpeechFixture.samples(in: folder, named: name)
+            XCTAssertFalse(samples.isEmpty, name)
+            let started = ProcessInfo.processInfo.systemUptime
+            let text = try await engine.transcribe(audioSamples: samples, language: "en")
+            let elapsed = ProcessInfo.processInfo.systemUptime - started
+            XCTAssertFalse(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name)
+            let clean = text.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\t", with: " ")
+            report += "\(name)\t\(Double(samples.count) / Double(SpeechWindow.rate))\t\(elapsed)\t\(clean)\n"
+        }
+        print("Fluid Mini load seconds: \(loadTime)\n\(report)")
+        if let path = ProcessInfo.processInfo.environment["FLOWVOICE_BENCHMARK_TSV"] {
+            let output = URL(fileURLWithPath: path).standardizedFileURL
+            let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().standardizedFileURL.path
+            guard !output.path.hasPrefix(repo + "/"), output.path != repo else {
+                throw CocoaError(.fileWriteNoPermission)
             }
-            engine.unloadModel()
+            try report.write(to: output, atomically: true, encoding: .utf8)
         }
     }
 }

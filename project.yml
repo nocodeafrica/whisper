@@ -2,14 +2,9 @@ name: FlowVoice
 options:
   bundleIdPrefix: com.flowvoice
   deploymentTarget:
-    macOS: "14.0"
+    macOS: "15.0"
   xcodeVersion: "15.0"
   generateEmptyDirectories: true
-
-packages:
-  WhisperKit:
-    url: https://github.com/argmaxinc/WhisperKit
-    from: "0.9.0"
 
 targets:
   FlowVoice:
@@ -17,6 +12,11 @@ targets:
     platform: macOS
     sources:
       - path: Sources/FlowVoice
+        excludes:
+          - Resources/FluidSpeechMini
+      - path: Sources/FlowVoice/Resources/FluidSpeechMini
+        type: folder
+        buildPhase: resources
     settings:
       base:
         INFOPLIST_FILE: Sources/FlowVoice/Resources/Info.plist
@@ -25,10 +25,8 @@ targets:
         CODE_SIGNING_REQUIRED: "NO"
         PRODUCT_BUNDLE_IDENTIFIER: com.flowvoice.app
         PRODUCT_NAME: FlowVoice
-        MARKETING_VERSION: "3.2.0"
-        CURRENT_PROJECT_VERSION: 5
+        MARKETING_VERSION: "3.3.0"
+        CURRENT_PROJECT_VERSION: 6
         SWIFT_VERSION: "5.0"
-        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
         ENABLE_HARDENED_RUNTIME: "NO"
-    dependencies:
-      - package: WhisperKit

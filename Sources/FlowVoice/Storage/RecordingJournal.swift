@@ -9,14 +9,23 @@ struct TranscriptPart: Codable, Identifiable, Equatable {
     var id: Int { end }
 }
 
+/// These identifiers are persisted in the journal. Old identifiers are metadata only.
+/// Never use a previous recording's model to choose the decoder for a new session.
+enum RecordingModel: String, Codable {
+    case fluidMini = "fluid-speech-mini"
+    case base, small, medium
+    case large = "large-v3"
+}
+
 struct TranscriptDraft: Codable, Identifiable, Equatable {
     let id: UUID
     let date: Date
     let language: String
-    let model: WhisperModel
+    let model: RecordingModel
     var parts: [TranscriptPart] = []
     var plan: SessionPlan?
 
+    var canResumeWithFluid: Bool { language == "en" || language == "auto" }
     var isConversation: Bool { cursor >= 60 * SpeechWindow.rate }
     var cursor: Int { parts.last?.end ?? 0 }
     var missing: Int { parts.lazy.filter { $0.text == nil }.count }
@@ -78,7 +87,7 @@ struct RecordingJournal {
     func audio(_ id: UUID) -> URL { folder(id).appending(path: "audio.pcm") }
     private func manifest(_ id: UUID) -> URL { folder(id).appending(path: "transcript.json") }
 
-    func begin(language: String, model: WhisperModel, plan: SessionPlan? = nil) throws -> (
+    func begin(language: String, model: RecordingModel, plan: SessionPlan? = nil) throws -> (
         TranscriptDraft, RecordingAudio
     ) {
         let draft = TranscriptDraft(id: UUID(), date: Date(), language: language, model: model, plan: plan)
@@ -124,7 +133,7 @@ struct RecordingJournal {
             let values = try dir.resourceValues(forKeys: [.creationDateKey, .isSymbolicLinkKey])
             guard values.isSymbolicLink != true else { continue }
             let count = (try? audio(id).resourceValues(forKeys: [.fileSizeKey]).fileSize).map { $0 / 2 } ?? 0
-            var draft = TranscriptDraft(id: id, date: values.creationDate ?? Date(), language: "auto", model: .small)
+            var draft = TranscriptDraft(id: id, date: values.creationDate ?? Date(), language: "auto", model: .fluidMini)
             if let data = try? Data(contentsOf: manifest(id)),
                 let stored = try? JSONDecoder().decode(TranscriptDraft.self, from: data),
                 stored.id == id, Self.valid(stored)

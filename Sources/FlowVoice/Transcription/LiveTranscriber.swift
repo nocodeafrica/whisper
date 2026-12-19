@@ -43,7 +43,7 @@ struct LiveTranscriber {
             scanned = 0
         }
 
-        // Retry only missing ranges. Successful ranges never go back through Whisper.
+        // Retry only missing ranges. Never decode successful ranges twice.
         for i in saved.parts.indices where saved.parts[i].text == nil {
             try Task.checkCancellation()
             let start = i == 0 ? 0 : saved.parts[i - 1].end

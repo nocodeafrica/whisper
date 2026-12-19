@@ -33,7 +33,6 @@ enum FlowLog {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // Core state
     let appState: AppState
-    let modelManager = ModelManager()
     let personalDictionary: PersonalDictionary
 
     // Engines
@@ -104,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         remember(NSWorkspace.shared.frontmostApplication)
         dockWidget.attach(to: self)
-        changeModel(to: SettingsManager.shared.selectedModel)
+        prepareSpeech()
         open(.home)
         FlowLog.log("Workspace visible: \(window?.isVisible == true), history ready: \(appState.historyStore != nil)")
         Task {
@@ -328,42 +327,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hotkeyManager.setToggleHotkey(tap)
     }
 
-    func changeModel(to model: WhisperModel) {
-        guard !appState.isModelDownloading, appState.recordingState == .idle else { return }
-        appState.selectedModel = model
-        appState.isModelLoaded = false
-        appState.isModelDownloading = true
+    func prepareSpeech() {
+        guard !appState.isModelLoading, !appState.isModelLoaded, appState.recordingState == .idle else { return }
+        appState.isModelLoading = true
         appState.modelError = nil
-        appState.statusMessage = "Loading Whisper \(model.title)…"
-        let previous = streamingTask
+        appState.statusMessage = "Preparing Fluid Speech Mini…"
         Task {
-            await previous?.value
-            let engine = transcriptionEngine
+            defer { appState.isModelLoading = false }
             do {
-                try await Task.detached { try await engine.loadModel(model) }.value
+                try await transcriptionEngine.loadModel()
                 appState.isModelLoaded = true
                 appState.statusMessage = "Ready"
-                SettingsManager.shared.selectedModel = model
-                modelManager.markModelDownloaded(model)
-                FlowLog.log("Whisper \(model.rawValue) ready")
+                FlowLog.log("Fluid Speech Mini ready")
             } catch {
                 appState.modelError = error.localizedDescription
-                appState.statusMessage = "Model unavailable"
-                FlowLog.log("Model load failed: \(error.localizedDescription)")
+                appState.statusMessage = "Speech unavailable. Open Settings to retry."
+                FlowLog.log("Speech setup failed: \(error.localizedDescription)")
             }
-            appState.isModelDownloading = false
         }
     }
 
-    // A cancelled worker must release Whisper before the next session can decode.
     func startDictation() { start(mode: .dictation) }
 
     private func startCommandMode() {
-        if appState.studio.region.missing(appState.language) {
-            hotkeyManager.syncRecording(appState.isRecording)
-            settings(.languages)
-            return
-        }
         if appState.isRecording && appState.dictationMode == .dictation {
             // A late C press must never throw away a conversation.
             if appState.protectDraft || (appState.liveDraft?.cursor ?? 0) > 0 {
@@ -408,12 +394,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         let studio = appState.studio
-        if studio.region.missing(appState.language) {
-            hotkeyManager.syncRecording(false)
-            settings(.languages)
-            notify("Install the speech pack for \(Flow.languageName(appState.language)) first.")
-            return
-        }
         if mode == .dictation && studio.purpose == .workflow && studio.recipe == nil {
             hotkeyManager.syncRecording(false)
             studio.tab = .workflows
@@ -425,7 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             if mode == .dictation {
                 session = try journal.begin(
-                    language: appState.language, model: appState.selectedModel, plan: studio.plan)
+                    language: appState.language, model: .fluidMini, plan: studio.plan)
             }
             try audioEngine.startRecording(microphoneUID: appState.microphoneUID, recording: session?.1)
         } catch {
@@ -587,9 +567,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func retry(_ item: InterruptedRecording) {
         guard appState.canRecord, appState.recoverable.contains(where: { $0.id == item.id }) else { return }
-        if appState.studio.region.missing(item.draft.language) {
-            settings(.languages)
-            notify("Install the speech pack for \(Flow.languageName(item.draft.language)) to retry.")
+        guard item.draft.canResumeWithFluid else {
+            notify("This recording is in another language. Copy the saved text or export the audio.")
             return
         }
         appState.studio.live = MeetingNotes()
@@ -609,7 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let previous = streamingTask
         let worker = LiveTranscriber(journal: journal, decoder: liveDecoder)
         appState.liveDraft = draft
-        streamingTask = Task {
+        streamingTask = Task { [self] in
             await previous?.value
             guard !Task.isCancelled else { return }
             do {
@@ -672,8 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // "never mind". Never let the command formatter cut a meeting short.
         let verbatim =
             (draft.isConversation && appState.preserveConversation) || appState.isRecovering
-            || creative || translating || SpeechPack.pack(draft.language) != nil
-            || ["sw", "af"].contains(draft.language)
+            || creative || translating || draft.language != "en"
         var text = verbatim ? original : textFormatter.format(personalDictionary.applyCorrections(to: original))
         if text.isEmpty { text = original }
         let settings = SettingsManager.shared

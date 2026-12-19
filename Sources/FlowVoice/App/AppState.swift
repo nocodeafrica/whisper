@@ -94,33 +94,6 @@ enum DictationMode: Equatable {
     case command
 }
 
-enum WhisperModel: String, Codable, CaseIterable, Identifiable {
-    case base = "base"
-    case small = "small"
-    case medium = "medium"
-    case large = "large-v3"
-
-    var id: String { rawValue }
-
-    var displayName: String {
-        switch self {
-        case .base: return "Base (142 MB)"
-        case .small: return "Small (461 MB)"
-        case .medium: return "Medium (1.5 GB)"
-        case .large: return "Large v3 (2.9 GB)"
-        }
-    }
-
-    var description: String {
-        switch self {
-        case .base: return "Fastest, good for quick notes"
-        case .small: return "Best balance of speed and accuracy"
-        case .medium: return "Higher accuracy, slight delay"
-        case .large: return "Maximum accuracy, more RAM usage"
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class AppState {
@@ -143,19 +116,15 @@ final class AppState {
     var statusMessage: String = "Ready"
     var errorMessage: String = ""
 
-    var selectedModel: WhisperModel = .small
     var isModelLoaded: Bool = false
-    var isModelDownloading: Bool = false
-    var modelDownloadProgress: Double = 0.0
+    var isModelLoading: Bool = false
 
     var page: FlowPage = .home
     var settingsTab: SettingsTab = .general
     var commandIndex = 1
     var sheet: FlowSheet?
     var notice: String?
-    var language: String {
-        didSet { settings.language = language }
-    }
+    let language = "en"
     let studio: Studio
     var holdKey = SettingsManager.shared.customHotkey
     var tapKey = SettingsManager.shared.toggleHotkey
@@ -171,7 +140,7 @@ final class AppState {
             ?? "System default"
     }
     var canRecord: Bool {
-        (isModelLoaded || SpeechPack.pack(language) != nil) && recordingState == .idle && !isModelDownloading
+        isModelLoaded && recordingState == .idle && !isModelLoading
     }
     var modelError: String?
     private let settings: SettingsManager
@@ -230,7 +199,6 @@ final class AppState {
 
     init(settings: SettingsManager = .shared) {
         self.settings = settings
-        language = settings.language
         studio = Studio(defaults: settings.defaults)
         preserveConversation = settings.preserveConversation
         displayName = settings.firstName

@@ -1,6 +1,5 @@
 import AppKit
 import SwiftData
-import WhisperKit
 import XCTest
 
 @testable import FlowVoice
@@ -95,7 +94,7 @@ final class StudioTests: XCTestCase {
         let app = try app()
         let store = try XCTUnwrap(app.appState.historyStore)
         let value = String(repeating: "Umhlaba omuhle. ", count: 320)
-        var draft = TranscriptDraft(id: UUID(), date: Date(), language: "zu", model: .small)
+        var draft = TranscriptDraft(id: UUID(), date: Date(), language: "zu", model: .fluidMini)
         draft.parts = [.init(end: 48000, text: value)]
         draft.plan = SessionPlan(purpose: .dictate, translate: true)
         let record = try store.saveRecording(draft, text: value, enhanced: false, source: "Notes")
@@ -142,7 +141,7 @@ final class StudioTests: XCTestCase {
         XCTAssertFalse(studio.context(first, for: "price").contains("dollars"))
         XCTAssertTrue(studio.context(first, for: "price").contains("free"))
         let id = UUID()
-        var d = TranscriptDraft(id: id, date: Date(), language: "en", model: .small, plan: studio.plan)
+        var d = TranscriptDraft(id: id, date: Date(), language: "en", model: .fluidMini, plan: studio.plan)
         d.parts = [.init(end: 300, text: "Launch is on Friday")]
         try app.appState.historyStore?.saveRecording(d, text: d.text, enhanced: false, source: "Notes")
         XCTAssertEqual(app.memorySources("When is launch?").first?.id, id)
@@ -161,7 +160,7 @@ final class StudioTests: XCTestCase {
 
     @MainActor func testMeetingFlagsAndResolutions() async throws {
         var notes = MeetingNotes(goal: "delivery date")
-        var d = TranscriptDraft(id: UUID(), date: Date(), language: "en", model: .small)
+        var d = TranscriptDraft(id: UUID(), date: Date(), language: "en", model: .fluidMini)
         d.parts = [
             .init(end: 48000, text: "We decided to keep it. I'll send the quote."),
             .init(end: 96000, text: "Can we also add a dashboard? Change price to 20."),
@@ -200,7 +199,7 @@ final class StudioTests: XCTestCase {
     @MainActor func testMarkedImageSurvivesInterruptionAndExport() async throws {
         let journal = RecordingJournal(root: folder)
         let plan = SessionPlan(purpose: .point, translate: false)
-        var (draft, audio) = try journal.begin(language: "en", model: .small, plan: plan)
+        var (draft, audio) = try journal.begin(language: "en", model: .fluidMini, plan: plan)
         audio.append([Float](repeating: 0.03, count: 64000))
         audio.finish()
         audio.flush()
@@ -250,17 +249,7 @@ final class StudioTests: XCTestCase {
                 "Move this button here"))
     }
 
-    func testLanguageRoutesAndAudioBounds() throws {
-        let codes = ["en", "af", "zu", "xh", "nso", "tn", "ss", "nr", "st", "ve", "ts", "ny", "yao", "sw"]
-        XCTAssertEqual(Set(Flow.languages.map(\.0)).intersection(codes).count, 14)
-        XCTAssertEqual(Set(Flow.languages.map(\.0)).count, Flow.languages.count)
-        XCTAssertNil(SpeechPack.pack("af"))
-        XCTAssertNil(SpeechPack.pack("sw"))
-        XCTAssertEqual(SpeechPack.pack("yao"), .omni)
-        XCTAssertEqual(SpeechPack.pack("st"), .sotho)
-        XCTAssertFalse(SpeechPack.omni.installed(in: folder))
-        let samples: [Float] = [-1, 0, 0.3, 1, 1.3, -1.3]
-        XCTAssertEqual(RegionalDecoder.wav(samples).count, 44 + samples.count * 2)
+    func testWritingSectionsPreserveUnicode() throws {
         let split = String(repeating: "👩🏽‍💻 Umlayezo! ", count: 220)
         XCTAssertEqual(WritingEngine.sections(split, limit: 18).joined(), split)
     }
@@ -270,7 +259,7 @@ final class StudioTests: XCTestCase {
         let store = try XCTUnwrap(app.appState.historyStore)
         let journal = RecordingJournal(root: folder)
         let plan = SessionPlan(purpose: .dictate, translate: true)
-        var (draft, audio) = try journal.begin(language: "zu", model: .small, plan: plan)
+        var (draft, audio) = try journal.begin(language: "zu", model: .fluidMini, plan: plan)
         audio.finish()
         audio.flush()
         draft.parts = [.init(end: 64000, text: "Sanibonani."), .init(end: 96000, text: "Ngiyabonga.")]
@@ -310,93 +299,11 @@ final class StudioTests: XCTestCase {
             return []
         }
     }
-    struct PackDecoder: SpeechDecoder {
-        let decoder: RegionalDecoder
-        func recognize(_ window: SpeechWindow, language: String) async throws -> SpeechWindow.Decoded {
-            try await decoder.recognize(window, pack: XCTUnwrap(SpeechPack.pack(language)))
-        }
-    }
-    @MainActor func testSpeakToEnglishEndToEnd() async throws {
-        guard let root = ProcessInfo.processInfo.environment["FLOWVOICE_STUDIO_FIXTURES"] else {
-            throw XCTSkip("Optional public audio and model fixtures")
-        }
-        let base = URL(filePath: root)
-        let input = FixtureInput()
-        let journal = RecordingJournal(root: folder)
-        let decoder = PackDecoder(decoder: RegionalDecoder(root: base.appending(path: "speech")))
-        let app = AppDelegate(
-            dictionary: PersonalDictionary(directory: folder), settings: settings, journal: journal, input: input,
-            decoder: decoder)
-        let db = try ModelContainer(
-            for: TranscriptionRecord.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let store = HistoryStore(context: db.mainContext)
-        let state = app.appState
-        state.attachStore(store)
-        state.studio.writer = LocalWriter(root: base.appending(path: "ollama/models"))
-        defer { state.studio.writer.stop() }
-        state.studio.region.ready.insert(.nguni)
-        state.isModelLoaded = true
-        state.language = "zu"
-        state.studio.library.translate = true
-        app.beginRecording(mode: .dictation, target: nil)
-        let sink = try XCTUnwrap(input.sink)
-        let sound = try AudioProcessor.loadAudioAsFloatArray(fromPath: base.appending(path: "clips/zul2.wav").path)
-        sink.append(sound)
-        sink.flush()
-        app.finishRecording()
-        for _ in 0..<700 {
-            if store.fetchAll().first?.english != nil || !state.studio.failures.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let row = try XCTUnwrap(store.fetchAll().first)
-        XCTAssertEqual(row.sourceText, try String(contentsOf: base.appending(path: "clips/zul2.txt"), encoding: .utf8))
-        XCTAssertEqual(row.spokenLanguage, "zu")
-        let english = try XCTUnwrap(row.english)
-        XCTAssertTrue(english.lowercased().contains("time") || english.lowercased().contains("while"), english)
-        XCTAssertTrue(try journal.pending().isEmpty)
-        XCTAssertEqual(store.totalCount(), 1)
-    }
-
-    func testWhisperRegionalRoutes() async throws {
-        guard let root = ProcessInfo.processInfo.environment["FLOWVOICE_STUDIO_FIXTURES"] else {
-            throw XCTSkip("Optional public audio and model fixtures")
-        }
-        let base = URL(filePath: root)
-        let engine = TranscriptionEngine()
-        try await engine.loadModel(.small)
-        var report = ""
-        for (code, language) in [("eng", "en"), ("afr", "af"), ("swh", "sw")] {
-            for index in 0..<3 {
-                let key = "clips/\(code)\(index)"
-                let audio = try AudioProcessor.loadAudioAsFloatArray(fromPath: base.appending(path: key + ".wav").path)
-                let expected = try String(contentsOf: base.appending(path: key + ".txt"), encoding: .utf8)
-                let out = try await engine.recognize(SpeechWindow(audio, continuous: false), language: language)
-                report += [code, String(index), "Small", expected, out.text].joined(separator: "\t") + "\n"
-                XCTAssertEqual(out.consumed, audio.count)
-            }
-        }
-        try report.write(to: base.appending(path: "whisper.tsv"), atomically: true, encoding: .utf8)
-    }
-
     @MainActor func testLocalRecognitionAndWriting() async throws {
         guard let root = ProcessInfo.processInfo.environment["FLOWVOICE_STUDIO_FIXTURES"] else {
             throw XCTSkip("Optional local speech and assistant fixtures")
         }
         let base = URL(filePath: root)
-        let model = RegionalDecoder(root: base.appending(path: "speech"))
-        for (code, pack) in [
-            ("zul", SpeechPack.nguni), ("sot", .sotho), ("ven", .north), ("yao", .omni), ("nya", .omni), ("swh", .omni),
-        ] {
-            let audio = try AudioProcessor.loadAudioAsFloatArray(
-                fromPath: base.appending(path: "clips/\(code)0.wav").path)
-            let out = try await model.recognize(SpeechWindow(audio, continuous: false), pack: pack)
-            XCTAssertFalse(out.text.isEmpty)
-            XCTAssertEqual(out.consumed, audio.count)
-            if code == "zul" || code == "sot" {
-                XCTAssertEqual(
-                    out.text, try String(contentsOf: base.appending(path: "clips/\(code)0.txt"), encoding: .utf8))
-            }
-        }
         let writer = LocalWriter(root: base.appending(path: "ollama/models"))
         defer { writer.stop() }
         let engine = WritingEngine(writer: writer)

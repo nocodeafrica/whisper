@@ -48,8 +48,8 @@ struct SettingsView: FlowSurface {
                 Text("Recording").heading(16)
                 PreferenceRow(title: "Microphone", detail: "Choose your audio input.") { DevicePicker(app: app) }
                 Divider()
-                PreferenceRow(title: "Language", detail: "Spoken language for transcription.") {
-                    LanguagePicker(app: app)
+                PreferenceRow(title: "Speech recognition", detail: "English · On-device") {
+                    Button("Speech status") { app.settings(.transcription) }.buttonStyle(FlowButton())
                 }
                 Divider()
                 WidgetPreference(app: app)
@@ -71,13 +71,9 @@ struct SettingsView: FlowSurface {
                         Button("Accessibility") { privacy("Accessibility") }.buttonStyle(FlowButton())
                     }
                 }
-            case .languages: LanguageSettings(app:app)
             case .assistant: AssistantSettings(app:app)
             case .transcription:
-                Text("On-device speech recognition").heading(17)
-                Text("Choose a Whisper model. Larger models use more memory.").foregroundStyle(Flow.muted).padding(
-                    .vertical, 10)
-                ModelList(app: app)
+                LanguageSettings(app: app)
                 PreferenceRow(
                     title: "Keep conversations verbatim",
                     detail:
@@ -86,11 +82,6 @@ struct SettingsView: FlowSurface {
                     Toggle("Keep conversations verbatim", isOn: $s.preserveConversation).toggleStyle(.switch)
                         .labelsHidden().disabled(state.recordingState != .idle)
                 }
-                FlowNote(
-                    text: "Choosing a model that isn’t on your Mac starts a download. Audio stays on this Mac.",
-                    icon: "arrow.down.circle"
-                )
-                .padding(.top, 16)
             case .enhancement:
                 Text("Text enhancement").heading(17)
                 PreferenceRow(
@@ -136,63 +127,6 @@ struct SettingsView: FlowSurface {
     }
 }
 
-struct ModelList: FlowSurface {
-    let app: AppDelegate
-    var compact = false
-    var close: () -> Void = {}
-    var body: some View {
-        VStack(spacing: compact ? 3 : 9) {
-            ForEach(WhisperModel.allCases) { model in
-                let active = state.selectedModel == model
-                let local = app.modelManager.isModelDownloaded(model)
-                Button {
-                    close()
-                    app.changeModel(to: model)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "cpu").font(.system(size: compact ? 16 : 21))
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Whisper \(model.title)").font(.flow(compact ? 13 : 14, .semibold))
-                            if !compact { Text(model.description).font(.flow(13)).foregroundStyle(Flow.muted) }
-                        }
-                        Spacer()
-                        Text(model.size).font(.flow(12)).foregroundStyle(Flow.muted)
-                        if state.isModelDownloading && active {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(
-                                systemName: active && state.isModelLoaded
-                                    ? "checkmark.circle.fill" : local ? "circle" : "arrow.down.circle"
-                            )
-                            .foregroundStyle(active ? Flow.orange : Flow.muted)
-                        }
-                    }.padding(compact ? 10 : 16)
-                        .background(
-                            active ? Flow.orange.opacity(0.065) : .white, in: RoundedRectangle(cornerRadius: 11)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11).stroke(active ? Flow.orange.opacity(0.24) : Flow.line))
-                }.buttonStyle(FlatButton()).disabled(
-                    state.isModelDownloading || state.recordingState != .idle || active && state.isModelLoaded)
-            }
-            if let error = state.modelError { Text(error).foregroundStyle(.red).font(.flow(12)).lineLimit(3) }
-        }
-    }
-}
-struct ModelPicker: FlowSurface {
-    let app: AppDelegate
-    let close: () -> Void
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Whisper model").heading(15)
-            ModelList(app: app, compact: true, close: close)
-            Button("Manage models", systemImage: "slider.horizontal.3") {
-                close()
-                app.settings(.transcription)
-            }.padding(6)
-        }.padding(14).frame(width: 290).background(Flow.paper)
-    }
-}
 struct AppearanceView: FlowSurface {
     let app: AppDelegate
     var body: some View {

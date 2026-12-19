@@ -1,93 +1,41 @@
 import SwiftUI
 
+struct SpeechStatus: FlowSurface {
+    let app: AppDelegate
+    var body: some View {
+        HStack(spacing: 13) {
+            Image(systemName: "waveform").font(.system(size: 22)).foregroundStyle(Flow.orange)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Fluid Speech Mini").heading(16)
+                Text(state.isModelLoaded ? "English · On this Mac" :
+                     state.isModelLoading ? "Preparing on-device speech…" : "English · Speech unavailable")
+                    .font(.flow(13)).foregroundStyle(Flow.muted)
+            }
+            Spacer()
+            if state.isModelLoading {
+                ProgressView().controlSize(.small)
+            } else if state.isModelLoaded {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Flow.green)
+            } else {
+                Button("Retry", action: app.prepareSpeech).buttonStyle(FlowButton())
+                    .disabled(state.recordingState != .idle)
+            }
+        }
+        .padding(16).background(.white, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Flow.line))
+    }
+}
+
 struct LanguageSettings: FlowSurface {
     let app: AppDelegate
-    @State private var choice: SpeechPack?
     var body: some View {
-        @Bindable var studio = state.studio
-        let manager = studio.region
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Speak in your language").heading(19)
-            PreferenceRow(
-                title: "Spoken language",
-                detail: "Choose your language here or on Home. Alternative models are under Other speech models."
-            ) {
-                LanguagePicker(app: app).disabled(state.isProcessing)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("On-device speech").heading(19)
+            SpeechStatus(app: app)
+            if let error = state.modelError, !state.isModelLoaded {
+                Text(error).font(.flow(12)).foregroundStyle(.red).textSelection(.enabled)
             }
-            Divider()
-            PreferenceRow(
-                title: "Translate to English",
-                detail:
-                    "Keep both versions in History. Short dictations type the English version when the original text field still has focus."
-            ) {
-                Toggle("Translate to English", isOn: $studio.library.translate).toggleStyle(.switch).labelsHidden()
-            }
-            if studio.library.translate && !studio.activeWriter {
-                Button("Set up the local assistant to translate", systemImage: "arrow.right.circle") {
-                    app.settings(.assistant)
-                }
-                .foregroundStyle(Flow.orange)
-            }
-            if studio.library.translate {
-                PreferenceRow(
-                    title: "Review experimental translations",
-                    detail: "Open Chichewa and Chiyao in History for review before inserting English."
-                ) {
-                    Toggle("Review first", isOn: $studio.library.reviewExperimental).labelsHidden().toggleStyle(.switch)
-                }
-            }
-            Text("African speech packs").heading(17).padding(.top, 22)
-            Text("Choose a pack, then select your language above. Recognition stays on your Mac.")
-                .font(.flow(13)).foregroundStyle(Flow.muted).padding(.top, 6)
-            ForEach(SpeechPack.allCases) { pack in
-                let installed = manager.ready.contains(pack)
-                PreferenceRow(
-                    title: pack.title + (pack == .omni ? " · Experimental" : " · Research"),
-                    detail: pack.languages.map(\.1).joined(separator: ", ")
-                ) {
-                    if manager.loading == pack {
-                        ProgressView().controlSize(.small)
-                        Button("Cancel") { manager.download?.cancel() }.buttonStyle(FlowButton())
-                    } else if installed {
-                        Menu {
-                            ForEach(pack.languages, id: \.0) { item in
-                                Button(item.1) { state.language = item.0 }
-                            }
-                        } label: {
-                            Label("Installed", systemImage: "checkmark.circle").foregroundStyle(Flow.text)
-                        }.flowMenu(indicator: true).disabled(state.recordingState != .idle)
-                    } else {
-                        Button(pack.size, systemImage: "arrow.down.circle") { choice = pack }.buttonStyle(FlowButton())
-                            .disabled(manager.loading != nil)
-                    }
-                }
-                Divider()
-            }
-            if let message = manager.failure {
-                FlowNote(text: message, icon: "exclamationmark.triangle").padding(.top, 10)
-            }
-            if RegionalDecoder.cli == nil {
-                Text(
-                    "The research packs require whisper.cpp 1.9.2 or newer. Install with Homebrew using brew install whisper-cpp."
-                ).textSelection(.enabled).padding(.top, 12)
-            }
-            FlowNote(
-                text:
-                    "Meta’s model detects the language automatically. Chiyao and Chichewa can have spelling and word-boundary errors. The other packs recognize related languages together. Check names and numbers before sharing.",
-                icon: "waveform"
-            )
-            .padding(.top, 14)
-            Text("Stargate Africa describes its packs as research releases. Get permission before commercial use.")
-                .font(.flow(12)).foregroundStyle(Flow.muted).padding(.top, 12)
-        }.alert(item: $choice) { pack in
-            Alert(
-                title: Text("Download \(pack.title)?"),
-                message: Text(
-                    "\(pack.size) from Hugging Face. "
-                        + (pack == .omni
-                            ? "Experimental local recognition. Check the transcript before using it."
-                            : "For private evaluation. Stargate Africa requires permission for commercial use.")),
-                primaryButton: .default(Text("Download")) { manager.install(pack) }, secondaryButton: .cancel())
+            FlowNote(text: "New recordings use English recognition on this Mac. Earlier recordings and translations remain available in History.", icon: "lock.shield")
         }
     }
 }
@@ -99,7 +47,7 @@ struct AssistantSettings: FlowSurface {
         let writer = studio.writer
         VStack(alignment: .leading, spacing: 0) {
             Text("Local assistant").heading(20)
-            Text("English translations, structured briefs, meeting summaries and answers from your projects.").font(
+            Text("Structured briefs, meeting summaries and answers from your projects.").font(
                 .flow(14)
             ).foregroundStyle(Flow.muted).padding(.vertical, 10)
             HStack(spacing: 15) {
@@ -132,13 +80,6 @@ struct AssistantSettings: FlowSurface {
                 text:
                     "FlowVoice starts its own local Ollama process with cloud features disabled. Generated text can be wrong. Review it against the saved original.",
                 icon: "lock.shield")
-            PreferenceRow(
-                title: "Automatic English",
-                detail: "Translate after the original is safely saved. English dictation needs no translation."
-            ) {
-                Toggle("Automatic English", isOn: $studio.library.translate).toggleStyle(.switch).labelsHidden()
-            }
-            Divider()
             PreferenceRow(
                 title: "Project memory",
                 detail:

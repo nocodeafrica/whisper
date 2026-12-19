@@ -160,7 +160,6 @@ enum StudioTab: String, CaseIterable {
     var newTopic = ""
     var newDetail = ""
     var newSource: UUID?
-    var region = RegionalModels()
     var project: VoiceProject {
         library.projects.first { $0.id == library.selectedProject } ?? library.projects.first
             ?? VoiceProject(name: "Personal")
@@ -174,7 +173,7 @@ enum StudioTab: String, CaseIterable {
     }
     var plan: SessionPlan {
         SessionPlan(
-            purpose: purpose, translate: library.translate, project: library.memory ? project.id : nil,
+            purpose: purpose, translate: false, project: library.memory ? project.id : nil,
             recipe: purpose == .workflow ? recipe : nil)
     }
     func session(_ input: SessionPlan, for text: String) -> SessionPlan {
@@ -235,15 +234,13 @@ extension String {
 }
 
 enum StudioError: LocalizedError {
-    case invalidShare, needsLocalModel, incomplete, capture, pack, decode
+    case invalidShare, needsLocalModel, incomplete, capture
     var errorDescription: String? {
         switch self {
         case .invalidShare: "Choose a valid FlowVoice workflow file under 32 KB."
         case .needsLocalModel: "Set up the local model in Settings → Assistant."
         case .incomplete: "The assistant returned an incomplete answer. The original is safe in History."
         case .capture: "Couldn’t capture this area. Allow Screen Recording for FlowVoice and try again."
-        case .pack: "Open Settings → Languages to install and verify the speech pack."
-        case .decode: "The speech pack couldn’t transcribe this section. The recording is available to retry."
         }
     }
 }

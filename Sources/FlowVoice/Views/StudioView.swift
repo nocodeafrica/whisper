@@ -31,14 +31,7 @@ struct StudioBar: FlowSurface {
                     ProjectPicker(app: app)
                 }
                 Spacer(minLength: 8)
-                if studio.region.missing(state.language) {
-                    Button("Install speech pack") { app.settings(.languages) }.foregroundStyle(Flow.orange)
-                } else if studio.library.translate && !studio.activeWriter {
-                    Button("Set up translation") { app.settings(.assistant) }.foregroundStyle(Flow.orange)
-                }
-                Toggle("English output", isOn: $studio.library.translate).toggleStyle(.switch).controlSize(.small)
-                    .help("Translate after saving the original in History")
-                FlowIcon("slider.horizontal.3", "Languages and translation") { app.settings(.languages) }
+                FlowIcon("slider.horizontal.3", "Speech status") { app.settings(.transcription) }
             }
         }.font(.flow(13, .medium)).foregroundStyle(Flow.text).frame(height: 37).padding(.top, 10).disabled(
             state.isProcessing)
@@ -145,7 +138,7 @@ private struct StudioCreate: FlowSurface {
                         }.buttonStyle(FlowButton(primary: true, record: true)).disabled(
                             !state.isRecording && !state.canRecord)
                         Spacer()
-                        LanguagePicker(app: app)
+                        Text("English · Fluid Speech Mini").font(.flow(13)).foregroundStyle(.white.opacity(0.8))
                     }
                 }.padding(24).frame(maxWidth: .infinity, minHeight: 269, alignment: .topLeading)
                     .foregroundStyle(.white).tint(.white)
@@ -187,16 +180,10 @@ private struct StudioCreate: FlowSurface {
                 }.padding(.vertical, 15)
                 Divider()
                 PreferenceRow(
-                    title: "Translate to English", detail: "Keep the original and English together in History."
-                ) {
-                    Toggle("Translate to English", isOn: $studio.library.translate).toggleStyle(.switch).labelsHidden()
-                }
-                Divider()
-                PreferenceRow(
                     title: studio.activeWriter ? "Local assistant ready" : "Using editable outlines",
                     detail: studio.activeWriter
-                        ? "Drafts and translations run on this Mac."
-                        : "Set up the local assistant for translations and generated drafts."
+                        ? "Drafts and summaries run on this Mac."
+                        : "Set up the local assistant for generated drafts."
                 ) {
                     Button("Assistant", systemImage: "cpu") { app.settings(.assistant) }.buttonStyle(FlowButton())
                 }

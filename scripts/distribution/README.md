@@ -1,6 +1,6 @@
 # Public Mac release
 
-Use a Mac with Apple silicon, Xcode and a Developer ID Application identity. The local installer in `scripts/package-app.sh` is for development. It does not produce the public disk image.
+Use an Apple silicon Mac with macOS 15 or later, Xcode, Python 3.9 or later and a Developer ID Application identity. The build runs `scripts/prepare-fluid.py` to fetch missing files and verify the pinned model, attribution and license. It verifies the files again in the disk image. The local installer in `scripts/package-app.sh` is for development. It does not produce the public disk image.
 
 1. Confirm the version and build number match in the project, project.yml and local packaging script. Run the tests in [SETUP.md](../../SETUP.md).
 2. Install the disk image tools in a separate environment. Use a Keychain identity and a [notarytool credential profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). Keep credentials outside the repository.

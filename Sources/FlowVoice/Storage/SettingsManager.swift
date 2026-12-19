@@ -11,11 +11,9 @@ final class SettingsManager {
 
     private enum Keys {
         static let claudeAPIKey = "claudeAPIKey"
-        static let selectedModel = "selectedModel"
         static let activationMode = "activationMode"
         static let enhancementEnabled = "enhancementEnabled"
         static let contextAwareFormatting = "contextAwareFormatting"
-        static let language = "language"
         static let floatingPanelX = "floatingPanelX"
         static let floatingPanelY = "floatingPanelY"
         static let hasCompletedOnboarding = "hasCompletedOnboarding"
@@ -60,18 +58,6 @@ final class SettingsManager {
         set { defaults.set(newValue, forKey: Keys.claudeAPIKey) }
     }
 
-    var selectedModel: WhisperModel {
-        get {
-            guard let raw = defaults.string(forKey: Keys.selectedModel),
-                let model = WhisperModel(rawValue: raw)
-            else {
-                return .small
-            }
-            return model
-        }
-        set { defaults.set(newValue.rawValue, forKey: Keys.selectedModel) }
-    }
-
     var enhancementEnabled: Bool {
         get { defaults.object(forKey: Keys.enhancementEnabled) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Keys.enhancementEnabled) }
@@ -85,11 +71,6 @@ final class SettingsManager {
     var preserveConversation: Bool {
         get { defaults.object(forKey: "preserveConversation") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "preserveConversation") }
-    }
-
-    var language: String {
-        get { defaults.string(forKey: Keys.language) ?? "en" }
-        set { defaults.set(newValue, forKey: Keys.language) }
     }
 
     var floatingPanelPosition: CGPoint? {
